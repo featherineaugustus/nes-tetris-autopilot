@@ -12,6 +12,13 @@ from .tracker import infer_pose
 from .vision import Vision
 
 
+def next_action(route: tuple[str, ...], current_y: int, landing_y: int) -> str | None:
+    """Choose one correction, or soft-drop once the planned column is aligned."""
+    if route:
+        return route[0]
+    return "down" if current_y < landing_y else None
+
+
 def run(config: AppConfig, dry_run: bool = False) -> None:
     if config.board is None:
         raise RuntimeError("No board ROI configured. Run: python -m autopilot calibrate --config config.yaml")
@@ -27,12 +34,29 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
     last_logged = None
     last_wait_notice = 0.0
     last_focus_notice = 0.0
-    pending_input: tuple[str, str, int, int, float] | None = None
+    last_capture_notice = 0.0
+    pending_input: tuple[str, str, int, int, int, float] | None = None
     try:
         while not controller.stop.is_set():
-            shot = capture.capture()
+            try:
+                shot = capture.capture()
+            except Exception as error:
+                controller.release_all()
+                pending_input = None
+                now = time.monotonic()
+                if now - last_capture_notice >= 2.0:
+                    print(f"Waiting for FCEUX screen capture ({type(error).__name__}: {error}); "
+                          "retrying. Press ESC to exit.")
+                    last_capture_notice = now
+                time.sleep(.5)
+                continue
             state = vision.recognize(shot.image)
             pose = infer_pose(state.active_cells)
+            if pending_input is not None and pose is None:
+                action, _, _, _, _, sent_at = pending_input
+                if action == "down" and time.monotonic() - sent_at > .15:
+                    pending_input = None
+                    safety.mismatch_count = 0
             if pose is None and sum(map(sum, state.board.rows)) >= 180:
                 if not dry_run:
                     controller.release_all()
@@ -59,15 +83,19 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
             if pose and time.monotonic() - last_decision > .06:
                 current, rotation, x, y = pose
                 if pending_input is not None:
-                    action, old_piece, old_rotation, old_x, sent_at = pending_input
+                    action, old_piece, old_rotation, old_x, old_y, sent_at = pending_input
                     if current != old_piece:
                         pending_input = None
                         safety.mismatch_count = 0
                     else:
-                        reached = ((action == "left" and x == old_x - 1 and rotation == old_rotation)
-                                   or (action == "right" and x == old_x + 1 and rotation == old_rotation)
-                                   or (action == "rotate_a" and
-                                       rotation == (old_rotation + 1) % len(rotations(current))))
+                        reached = (
+                            (action == "left" and x == old_x - 1 and rotation == old_rotation)
+                            or (action == "right" and x == old_x + 1 and rotation == old_rotation)
+                            or (action == "rotate_a" and
+                                rotation == (old_rotation + 1) % len(rotations(current)))
+                            or (action == "down" and x == old_x and rotation == old_rotation
+                                and y > old_y)
+                        )
                         if reached:
                             safety.mismatch_count = 0
                             pending_input = None
@@ -89,11 +117,11 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
                         last_logged = signature
                     last_decision = time.monotonic()
                     if not dry_run and pending_input is None:
-                        # Make one corrective tap, then derive the pose again from pixels.
-                        if placement.route:
-                            action = placement.route[0]
+                        # Correct horizontal/rotation first; soft-drop only when aligned.
+                        action = next_action(placement.route, y, placement.y)
+                        if action:
                             if controller.press(action, shot.window):
-                                pending_input = (action, current, rotation, x, time.monotonic())
+                                pending_input = (action, current, rotation, x, y, time.monotonic())
                             else:
                                 print(f"Input skipped for {action}: window focus lost or stop requested")
             time.sleep(max(0.0, 1.0 / max(1, config.capture_fps) - .003))

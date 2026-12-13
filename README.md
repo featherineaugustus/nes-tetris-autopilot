@@ -14,7 +14,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m autopilot run --config config.yaml
 ```
 
-Dry-run prints visual decisions without injecting input. Press **ESC** to stop live mode; all held keys are released. The FCEUX window must stay visible and focused. Keep local configs, ROMs, save states, and desktop recordings out of version control.
+Dry-run prints visual decisions without injecting input. Press **ESC** to stop either mode; all held keys are released. Live mode retries when FCEUX is unavailable and waits for its window to regain focus. Keep local configs, ROMs, save states, and desktop recordings out of version control.
 
 ## Current capabilities
 

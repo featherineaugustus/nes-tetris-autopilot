@@ -8,8 +8,8 @@ keys:
   left: left
   right: right
   down: down
-  rotate_a: x
-  rotate_b: z
+  rotate_a: z
+  rotate_b: x
 stop_key: esc
 vision:
   min_cell_value: 42

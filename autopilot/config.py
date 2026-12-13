@@ -24,7 +24,7 @@ class AppConfig:
     strategy: str = "balanced"
     calibration_file: str = "config.yaml"
     keys: dict[str, str] = field(default_factory=lambda: {
-        "left": "left", "right": "right", "down": "down", "rotate_a": "x", "rotate_b": "z"
+        "left": "left", "right": "right", "down": "down", "rotate_a": "z", "rotate_b": "x"
     })
     stop_key: str = "esc"
     board: ROI | None = None
