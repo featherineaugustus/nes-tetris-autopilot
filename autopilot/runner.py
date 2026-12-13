@@ -27,6 +27,21 @@ def input_timing(level: int | None) -> tuple[float, float]:
     return hold, min(.06, hold)
 
 
+def action_reached(action: str, piece: str, before: tuple[int, int, int],
+                   after: tuple[int, int, int]) -> bool:
+    """Confirm a tap against observed (rotation, x, y) poses."""
+    old_rotation, old_x, old_y = before
+    rotation, x, y = after
+    rotation_count = len(rotations(piece))
+    return (
+        (action == "left" and x == old_x - 1 and rotation == old_rotation)
+        or (action == "right" and x == old_x + 1 and rotation == old_rotation)
+        or (action == "rotate_a" and rotation == (old_rotation + 1) % rotation_count)
+        or (action == "rotate_b" and rotation == (old_rotation - 1) % rotation_count)
+        or (action == "down" and x == old_x and rotation == old_rotation and y > old_y)
+    )
+
+
 def run(config: AppConfig, dry_run: bool = False) -> None:
     if config.board is None:
         raise RuntimeError("No board ROI configured. Run: python -m autopilot calibrate --config config.yaml")
@@ -128,14 +143,9 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
                         pending_input = None
                         safety.mismatch_count = 0
                     else:
-                        reached = (
-                            (action == "left" and x == old_x - 1 and rotation == old_rotation)
-                            or (action == "right" and x == old_x + 1 and rotation == old_rotation)
-                            or (action == "rotate_a" and
-                                rotation == (old_rotation + 1) % len(rotations(current)))
-                            or (action == "down" and x == old_x and rotation == old_rotation
-                                and y > old_y)
-                        )
+                        reached = action_reached(action, current,
+                                                 (old_rotation, old_x, old_y),
+                                                 (rotation, x, y))
                         if reached:
                             safety.mismatch_count = 0
                             pending_input = None

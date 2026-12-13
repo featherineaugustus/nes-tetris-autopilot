@@ -58,13 +58,12 @@ def board_utility(board: Board, lines: int, strategy: str = "tetris") -> float:
     top = max(heights)
     if strategy == "tetris":
         # NES A-Type awards 40/100/300/1200 points per 1/2/3/4-line clear,
-        # multiplied by level + 1. Preserve a four-deep edge well for I pieces.
+        # multiplied by level + 1. Preserve one four-deep right-edge well for I pieces.
         rewards = (0.0, 1.0, 2.5, 7.5, 30.0)
-        edge_well = max(min(4, max(0, heights[1] - heights[0])),
-                        min(4, max(0, heights[8] - heights[9])))
+        edge_well = min(4, max(0, heights[8] - heights[9]))
         # Noisy cell segmentation can make the simulator report old full rows too.
         line_reward = rewards[min(max(0, lines), 4)]
-        return (6.0 * line_reward + 2.0 * edge_well - 8 * holes
+        return (6.0 * line_reward + 4.0 * edge_well - 8 * holes
                 - 0.6 * aggregate - 0.35 * bump - top
                 - (100 if top >= 18 else 0))
     weights = {"survival": (1.0, 7.0, 0.55), "balanced": (3.0, 3.0, 0.5)}
