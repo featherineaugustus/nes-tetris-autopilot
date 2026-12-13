@@ -33,7 +33,7 @@ def calibrate(config: AppConfig, output: str | Path) -> None:
         config.next_piece = ROI(*(int(v) for v in next_rect))
     hud_rois = {}
     for name in ("score", "level", "lines"):
-        rect = cv2.selectROI(f"Select {name} digits (Cancel to skip)", frame,
+        rect = cv2.selectROI(f"Select {name} digits only (Cancel to skip)", frame,
                              showCrosshair=True, fromCenter=False)
         if rect[2] > 0 and rect[3] > 0:
             hud_rois[name] = ROI(*(int(v) for v in rect))

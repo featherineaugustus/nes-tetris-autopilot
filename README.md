@@ -18,6 +18,6 @@ Dry-run prints visual decisions without injecting input. Press **ESC** to stop l
 
 ## Current capabilities
 
-The package captures the FCEUX client area, segments the board and next preview, estimates the active piece across frames, simulates board placement and scores candidates, and sends guarded scan-code taps. Simulator tests run without FCEUX. Computer-vision confidence depends on display scaling, palette, overlays, and ROI accuracy; verify dry-run recognition before live control. OCR templates and high-speed real-game validation require local captures and the target emulator setup; this prototype does not claim reliable level-29 play.
+The package captures the FCEUX client area, segments the board and next preview, estimates the active piece across frames, reads HUD digits with built-in glyphs, simulates board placement and scores candidates, and sends guarded scan-code taps. Optional local templates can tune OCR for unusual palettes. Simulator tests run without FCEUX. Computer-vision confidence depends on display scaling, palette, overlays, and ROI accuracy; verify dry-run recognition before live control. High-speed real-game validation requires the target emulator setup; this prototype does not claim reliable level-29 play.
 
 See [vision calibration](docs/vision_calibration.md) and [performance notes](docs/performance.md). Run tests with `python -m pytest`.
