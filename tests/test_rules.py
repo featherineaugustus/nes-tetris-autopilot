@@ -1,6 +1,6 @@
 from autopilot.nes_rules import Board, gravity_frames, level_for, line_score, rotations, soft_drop_score
 from autopilot.simulator import legal_landings, resulting_board
-from autopilot.planner import _route, board_utility, plan
+from autopilot.planner import _best_future_utility, _route, board_utility, plan
 
 
 def test_gravity_table_and_high_levels():
@@ -63,6 +63,22 @@ def test_tetris_strategy_rewards_four_line_clears_over_single_line_clears():
     single_board = Board.empty()
     assert board_utility(tetris_board, 4, "tetris") > board_utility(single_board, 1, "tetris")
     assert board_utility(tetris_board, 5, "tetris") == board_utility(tetris_board, 4, "tetris")
+
+
+def test_tetris_strategy_preserves_a_right_edge_well():
+    right_well = Board.empty()
+    wrong_well = Board.empty()
+    for row in range(16, 20):
+        right_well.rows[row][8] = 1
+        wrong_well.rows[row][9] = 1
+    assert board_utility(right_well, 0, "tetris") > board_utility(wrong_well, 0, "tetris")
+
+
+def test_next_piece_lookahead_counts_a_tetris_clear():
+    board = Board.empty()
+    for row in board.rows[-4:]:
+        row[:9] = [1] * 9
+    assert _best_future_utility(board, "I", "tetris") > 100
 
 
 def test_four_line_clear_and_line_score():

@@ -61,9 +61,10 @@ def board_utility(board: Board, lines: int, strategy: str = "tetris") -> float:
         # multiplied by level + 1. Preserve one four-deep right-edge well for I pieces.
         rewards = (0.0, 1.0, 2.5, 7.5, 30.0)
         edge_well = min(4, max(0, heights[8] - heights[9]))
+        well_overfill = max(0, heights[9] - heights[8])
         # Noisy cell segmentation can make the simulator report old full rows too.
         line_reward = rewards[min(max(0, lines), 4)]
-        return (6.0 * line_reward + 4.0 * edge_well - 8 * holes
+        return (6.0 * line_reward + 4.0 * edge_well - 5.0 * well_overfill - 8 * holes
                 - 0.6 * aggregate - 0.35 * bump - top
                 - (100 if top >= 18 else 0))
     weights = {"survival": (1.0, 7.0, 0.55), "balanced": (3.0, 3.0, 0.5)}
@@ -71,6 +72,15 @@ def board_utility(board: Board, lines: int, strategy: str = "tetris") -> float:
     well = heights[9] - sum(heights[5:9]) / 4 if lines == 4 else 0
     return (line_weight * lines - 8 * holes - 0.6 * aggregate - bump_weight * bump
             - height_weight * top + 0.7 * well - (100 if top >= 18 else 0))
+
+
+def _best_future_utility(board: Board, piece: str, strategy: str) -> float | None:
+    scores = []
+    for _, x, y, cells in legal_landings(board, piece):
+        future_board, future_lines, topout = resulting_board(board, cells, x, y)
+        if not topout:
+            scores.append(board_utility(future_board, future_lines, strategy))
+    return max(scores, default=None)
 
 
 def plan(board: Board, piece: str, next_piece: str | None = None,
@@ -94,15 +104,15 @@ def plan(board: Board, piece: str, next_piece: str | None = None,
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0].utility, reverse=True)
-    beam = candidates[:max(1, beam_width)] if next_piece else candidates[:1]
+    beam = (candidates if strategy == "tetris" else
+            candidates[:max(1, beam_width)] if next_piece else candidates[:1])
     best: Placement | None = None
     for candidate, after in beam:
         score = candidate.utility
         if next_piece:
-            best_future = max((board_utility(resulting_board(after, cells, x, y)[0], 0, strategy)
-                               for _, x, y, cells in legal_landings(after, next_piece)), default=None)
+            best_future = _best_future_utility(after, next_piece, strategy)
             if best_future is not None:
-                score += 0.35 * best_future
+                score += (0.65 if strategy == "tetris" else 0.35) * best_future
         scored = Placement(candidate.rotation, candidate.x, candidate.y, score, candidate.route)
         if best is None or scored.utility > best.utility:
             best = scored
