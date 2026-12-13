@@ -33,6 +33,8 @@ class Vision:
         self.recent_changes: dict[tuple[int, int], int] = {}
         self.frame_number = 0
         self.last_active: tuple[tuple[int, int], ...] = ()
+        self.last_active_frame = 0
+        self.changed_cells: set[tuple[int, int]] = set()
         self.last_hud: dict[str, int] = {}
         self.hud_cache: dict[str, tuple[int | None, float]] = {}
 
@@ -54,8 +56,15 @@ class Vision:
         temporal = self._changed_piece(image, occupied)
         white_cells = [(i // 10, i % 10) for i, (on, v, s) in enumerate(cells)
                        if on and v > 160 and s < 100]
-        color_active = self._find_piece(white_cells)
-        active = color_active or temporal
+        full_board = len(occupied) >= 180
+        color_active = [] if full_board else self._find_piece(white_cells)
+        active = [] if full_board else color_active or temporal
+        if not active and not full_board and self.last_active:
+            stale_frames = self.frame_number - self.last_active_frame
+            if stale_frames <= 60 and set(self.last_active) <= set(occupied):
+                active = list(self.last_active)
+        if active and self.changed_cells:
+            self.last_active_frame = self.frame_number
         self.last_active = tuple(active)
         for r, c in occupied:
             if (r, c) not in active:
@@ -77,8 +86,9 @@ class Vision:
         score = self.last_hud.get("score", score)
         level = self.last_hud.get("level", level)
         lines = self.last_hud.get("lines", lines)
-        confidence = 0.92 if color_active else 0.78 if len(active) == 4 else 0.48
-        return VisualState(board, active, next_piece, score, level, lines, confidence)
+        confidence = 0.48 if full_board else 0.92 if color_active else 0.78 if len(active) == 4 else 0.48
+        return VisualState(board, active, next_piece, score, level, lines, confidence,
+                           game_over=full_board)
 
     def _find_piece(self, cells: list[tuple[int, int]]) -> list[tuple[int, int]]:
         """Find an exact four-cell tetromino among the active piece's white tiles."""
@@ -86,8 +96,6 @@ class Vision:
         available = set(cells)
         if len(available) < 4:
             return []
-        recent = {cell for cell, frame in self.recent_changes.items()
-                  if self.frame_number - frame <= 15}
         candidates = []
         for name in "IOTSZJL":
             for shape in rotations(name):
@@ -95,12 +103,13 @@ class Vision:
                     for x in range(-2, 10):
                         pose = {(y + sy, x + sx) for sx, sy in shape}
                         if pose <= available:
-                            recent_hits = len(pose & recent)
+                            recent_hits = len(pose & self.changed_cells)
                             previous_hits = len(pose & set(self.last_active))
-                            if not recent_hits and not previous_hits:
+                            if not recent_hits:
                                 continue
                             center_penalty = abs(sum(c for _, c in pose) / 4 - 4.5)
-                            candidates.append((recent_hits, previous_hits, -center_penalty, tuple(sorted(pose))))
+                            candidates.append((recent_hits * 10 + previous_hits * 2,
+                                               -center_penalty, tuple(sorted(pose))))
         if not candidates:
             return []
         return list(max(candidates)[-1])
@@ -118,6 +127,7 @@ class Vision:
 
     def _changed_piece(self, image: np.ndarray, occupied: list[tuple[int, int]]) -> list[tuple[int, int]]:
         self.frame_number += 1
+        self.changed_cells = set()
         if self.previous is None or self.previous.shape != image.shape:
             self.previous = image.copy()
             return []
@@ -131,13 +141,13 @@ class Vision:
                 changed.add((r, c))
         for cell in changed:
             self.recent_changes[cell] = self.frame_number
+        self.changed_cells = changed
         self.recent_changes = {cell: t for cell, t in self.recent_changes.items() if self.frame_number - t <= 40}
         self.previous = image.copy()
         # Match each tetromino pose against current occupied cells. Favor candidates
         # containing recently changed cells, then the smallest settled-cell overlap.
         from .nes_rules import rotations
         occupied_set = set(occupied)
-        recent = {cell for cell, t in self.recent_changes.items() if self.frame_number - t <= 15}
         candidates = []
         for name in "IOTSZJL":
             for shape in rotations(name):
@@ -145,13 +155,16 @@ class Vision:
                     for dx in range(-2, 10):
                         pose = {(dy + sy, dx + sx) for sx, sy in shape}
                         if pose <= occupied_set:
-                            hits = len(pose & recent)
+                            hits = len(pose & changed)
                             if hits:
-                                candidates.append((hits, -len(pose - recent), pose))
+                                overlap = len(pose & set(self.last_active))
+                                center_penalty = abs(sum(c for _, c in pose) / 4 - 4.5)
+                                candidates.append((hits * 10 + overlap * 2 - center_penalty,
+                                                   tuple(sorted(pose))))
         if not candidates:
             return []
-        chosen = max(candidates, key=lambda item: (item[0], item[1]))[2]
-        return sorted(chosen)
+        chosen = max(candidates, key=lambda item: item[0])[1]
+        return list(chosen)
 
     def _read_next(self, frame: np.ndarray) -> str | None:
         if not self.next_roi:

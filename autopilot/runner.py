@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 from .nes_rules import gravity_frames, rotations
 from .capture import FceuxCapture
 from .config import AppConfig
 from .controller import SafeController
-from .planner import plan
+from .planner import Placement, _route, plan
 from .safety import SafetyMonitor
 from .tracker import infer_pose
 from .vision import Vision
@@ -46,6 +47,10 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
     last_planner_notice = 0.0
     pending_input: tuple[str, str, int, int, int, float] | None = None
     blocked_pose: tuple[str, int, int, int] | None = None
+    goal: Placement | None = None
+    goal_piece: str | None = None
+    last_pose: tuple[str, int, int, int] | None = None
+    missing_piece_frames = 0
     try:
         while not controller.stop.is_set():
             try:
@@ -62,6 +67,20 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
                 continue
             state = vision.recognize(shot.image)
             pose = infer_pose(state.active_cells)
+            if pose is None:
+                missing_piece_frames += 1
+                if missing_piece_frames >= 8:
+                    goal = None
+                    goal_piece = None
+                    last_pose = None
+            else:
+                missing_piece_frames = 0
+                current_piece, _, _, current_y = pose
+                if goal is not None and (current_piece != goal_piece or
+                                         (last_pose is not None and current_y < last_pose[3] - 2)):
+                    goal = None
+                    goal_piece = None
+                last_pose = pose
             if pending_input is not None and pose is None:
                 action, _, _, _, _, sent_at = pending_input
                 if action == "down" and time.monotonic() - sent_at > .15:
@@ -127,8 +146,21 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
                                 print("Input not confirmed after three taps; pausing until the visible piece moves")
                             pending_input = None
                 try:
-                    placement = plan(state.board, current, state.next_piece, config.strategy,
-                                     start=(rotation, x, y))
+                    if goal is None:
+                        goal = plan(state.board, current, state.next_piece, config.strategy,
+                                    start=(rotation, x, y))
+                        goal_piece = current if goal is not None else None
+                    if goal is not None:
+                        route = _route(state.board, current, (rotation, x, y),
+                                       (goal.rotation, goal.x))
+                        if route is None:
+                            goal = plan(state.board, current, state.next_piece, config.strategy,
+                                        start=(rotation, x, y))
+                            goal_piece = current if goal is not None else None
+                            route = goal.route if goal is not None else None
+                        placement = replace(goal, route=route) if goal is not None and route is not None else None
+                    else:
+                        placement = None
                 except Exception as error:
                     controller.release_all()
                     pending_input = None

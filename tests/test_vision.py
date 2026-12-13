@@ -48,3 +48,32 @@ def test_white_active_t_piece_separated_from_colored_stack():
     state = vision.recognize(changed)
     assert state.active_cells == t_cells
     assert sum(map(sum, state.board.rows)) == 1
+
+
+def test_active_piece_tracks_movement_and_holds_between_changed_frames():
+    roi = ROI(0, 0, 100, 200)
+    frame = np.zeros((200, 100, 3), dtype=np.uint8)
+    cells = [(5, 4), (6, 3), (6, 4), (6, 5)]
+    for row, col in cells:
+        frame[row*10:(row+1)*10, col*10:(col+1)*10] = (255, 255, 255)
+    vision = Vision(roi)
+    vision.recognize(frame)
+    changed = frame.copy()
+    changed[50:60, 40:50] = (200, 200, 200)
+    first = vision.recognize(changed)
+    still = vision.recognize(changed)
+    assert first.active_cells == cells
+    assert still.active_cells == cells
+    moved = np.zeros_like(frame)
+    for row, col in cells:
+        moved[(row+1)*10:(row+2)*10, col*10:(col+1)*10] = (255, 255, 255)
+    next_state = vision.recognize(moved)
+    assert next_state.active_cells == [(row+1, col) for row, col in cells]
+
+
+def test_full_game_over_stripes_are_not_misread_as_a_piece():
+    frame = np.full((200, 100, 3), 255, dtype=np.uint8)
+    state = Vision(ROI(0, 0, 100, 200)).recognize(frame)
+    assert state.game_over
+    assert state.active_cells == []
+    assert state.confidence < 0.72
