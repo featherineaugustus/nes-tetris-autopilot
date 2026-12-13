@@ -1,7 +1,15 @@
-from autopilot.runner import next_action
+from autopilot.runner import input_timing, next_action
 
 
 def test_runner_moves_before_soft_dropping():
     assert next_action(("right", "rotate_a"), 4, 18) == "right"
     assert next_action((), 4, 18) == "down"
     assert next_action((), 18, 18) is None
+
+
+def test_input_timing_gets_faster_with_gravity():
+    slow_hold, slow_interval = input_timing(0)
+    fast_hold, fast_interval = input_timing(29)
+    assert slow_hold == .045
+    assert fast_hold == 1 / 60
+    assert fast_interval < slow_interval

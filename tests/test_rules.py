@@ -62,6 +62,7 @@ def test_tetris_strategy_rewards_four_line_clears_over_single_line_clears():
     tetris_board = Board.empty()
     single_board = Board.empty()
     assert board_utility(tetris_board, 4, "tetris") > board_utility(single_board, 1, "tetris")
+    assert board_utility(tetris_board, 5, "tetris") == board_utility(tetris_board, 4, "tetris")
 
 
 def test_four_line_clear_and_line_score():

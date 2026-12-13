@@ -62,7 +62,9 @@ def board_utility(board: Board, lines: int, strategy: str = "tetris") -> float:
         rewards = (0.0, 1.0, 2.5, 7.5, 30.0)
         edge_well = max(min(4, max(0, heights[1] - heights[0])),
                         min(4, max(0, heights[8] - heights[9])))
-        return (6.0 * rewards[lines] + 2.0 * edge_well - 8 * holes
+        # Noisy cell segmentation can make the simulator report old full rows too.
+        line_reward = rewards[min(max(0, lines), 4)]
+        return (6.0 * line_reward + 2.0 * edge_well - 8 * holes
                 - 0.6 * aggregate - 0.35 * bump - top
                 - (100 if top >= 18 else 0))
     weights = {"survival": (1.0, 7.0, 0.55), "balanced": (3.0, 3.0, 0.5)}

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 
-from .nes_rules import rotations
+from .nes_rules import gravity_frames, rotations
 from .capture import FceuxCapture
 from .config import AppConfig
 from .controller import SafeController
@@ -17,6 +17,13 @@ def next_action(route: tuple[str, ...], current_y: int, landing_y: int) -> str |
     if route:
         return route[0]
     return "down" if current_y < landing_y else None
+
+
+def input_timing(level: int | None) -> tuple[float, float]:
+    """Return key hold and decision intervals scaled to NES gravity speed."""
+    frames = gravity_frames(max(0, level or 0))
+    hold = min(.045, max(1 / 60, frames / 120))
+    return hold, min(.06, hold)
 
 
 def run(config: AppConfig, dry_run: bool = False) -> None:
@@ -36,6 +43,7 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
     last_full_board_notice = 0.0
     last_focus_notice = 0.0
     last_capture_notice = 0.0
+    last_planner_notice = 0.0
     pending_input: tuple[str, str, int, int, int, float] | None = None
     blocked_pose: tuple[str, int, int, int] | None = None
     try:
@@ -87,7 +95,8 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
                     last_focus_notice = time.monotonic()
                 time.sleep(.05)
                 continue
-            if pose and time.monotonic() - last_decision > .06:
+            hold_seconds, decision_interval = input_timing(state.level)
+            if pose and time.monotonic() - last_decision > decision_interval:
                 current, rotation, x, y = pose
                 if blocked_pose is not None:
                     if pose == blocked_pose:
@@ -117,8 +126,19 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
                                 safety.mismatch_count = 0
                                 print("Input not confirmed after three taps; pausing until the visible piece moves")
                             pending_input = None
-                placement = plan(state.board, current, state.next_piece, config.strategy,
-                                 start=(rotation, x, y))
+                try:
+                    placement = plan(state.board, current, state.next_piece, config.strategy,
+                                     start=(rotation, x, y))
+                except Exception as error:
+                    controller.release_all()
+                    pending_input = None
+                    now = time.monotonic()
+                    if now - last_planner_notice >= 2.0:
+                        print(f"Waiting after an invalid visual plan ({type(error).__name__}: {error}); "
+                              "retrying from the next frame. Press ESC to exit.")
+                        last_planner_notice = now
+                    time.sleep(.1)
+                    continue
                 if placement:
                     signature = (current, state.next_piece, rotation, x, y,
                                  placement.x, placement.y, placement.rotation, placement.route)
@@ -133,7 +153,7 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
                         # Correct horizontal/rotation first; soft-drop only when aligned.
                         action = next_action(placement.route, y, placement.y)
                         if action:
-                            if controller.press(action, shot.window):
+                            if controller.press(action, shot.window, hold_seconds):
                                 pending_input = (action, current, rotation, x, y, time.monotonic())
                             else:
                                 print(f"Input skipped for {action}: window focus lost or stop requested")
