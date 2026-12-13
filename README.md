@@ -1,0 +1,23 @@
+# NES Tetris Autopilot
+
+Windows prototype for playing the user's own **Tetris_USA_1_1** in FCEUX 2.2 using visible pixels and ordinary controller keys. It does not inspect emulator memory, ROM data, Lua hooks, or save-state internals.
+
+## Setup
+
+Use Python 3.11 or newer. Follow [the FCEUX setup guide](docs/setup_fceux.md), install the package, calibrate the visible well, and run the agent:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m autopilot calibrate --config config.yaml
+.\.venv\Scripts\python.exe -m autopilot run --config config.yaml --dry-run
+.\.venv\Scripts\python.exe -m autopilot run --config config.yaml
+```
+
+Dry-run prints visual decisions without injecting input. Press **ESC** to stop live mode; all held keys are released. The FCEUX window must stay visible and focused. Keep local configs, ROMs, save states, and desktop recordings out of version control.
+
+## Current capabilities
+
+The package captures the FCEUX client area, segments the board and next preview, estimates the active piece across frames, simulates board placement and scores candidates, and sends guarded scan-code taps. Simulator tests run without FCEUX. Computer-vision confidence depends on display scaling, palette, overlays, and ROI accuracy; verify dry-run recognition before live control. OCR templates and high-speed real-game validation require local captures and the target emulator setup; this prototype does not claim reliable level-29 play.
+
+See [vision calibration](docs/vision_calibration.md) and [performance notes](docs/performance.md). Run tests with `python -m pytest`.

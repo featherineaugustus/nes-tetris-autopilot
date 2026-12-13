@@ -1,0 +1,5 @@
+# Performance and validation
+
+Run offline checks with `python -m pytest` and the synthetic seeded planner benchmark with `python tools/benchmark.py --seeds 20`. Its uniform piece source is only a repeatable stress test and does not model the NES piece generator. On the target PC, measure screen capture time, decision time, input-to-visible-motion latency, and ESC-to-key-release latency separately. Repeat at starting levels 0, 9, 15, 18 and the fastest levels reached through normal play. Record survival, score, line clears, tracking errors and the game level; do not report a single successful run as a guarantee.
+
+The planner scores two visible pieces but currently enumerates geometric landings rather than proving a frame-by-frame route under NES DAS/gravity. The real-time loop verifies observations and makes corrective taps, but needs emulator-session validation before unattended use. Palette transitions, line-clear animations, arbitrary mid-game attachment, and extreme-speed play remain areas for measured follow-up work. No memory access is used.

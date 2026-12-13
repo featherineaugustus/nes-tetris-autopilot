@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import ctypes
+import time
+from threading import Event, RLock
+
+import win32gui
+from pynput import keyboard
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort),
+                ("dwFlags", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long),
+                ("mouseData", ctypes.c_ulong), ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [("uMsg", ctypes.c_ulong), ("wParamL", ctypes.c_ushort),
+                ("wParamH", ctypes.c_ushort)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _anonymous_ = ("payload",)
+    _fields_ = [("type", ctypes.c_ulong), ("payload", _INPUTUNION)]
+
+
+class SafeController:
+    """Inject configured scan-code presses only while FCEUX is foreground."""
+    SCAN = {"left": 0x4B, "right": 0x4D, "down": 0x50, "up": 0x48,
+            "x": 0x2D, "z": 0x2C, "a": 0x1E, "s": 0x1F,
+            "space": 0x39, "enter": 0x1C}
+    KEYEVENTF_SCANCODE, KEYEVENTF_KEYUP = 0x0008, 0x0002
+    INPUT_KEYBOARD = 1
+
+    def __init__(self, bindings: dict[str, str], stop_key: str = "esc"):
+        self.bindings = bindings
+        self.stop_key = stop_key.casefold()
+        self.stop = Event()
+        self.guard = RLock()
+        self.held: set[str] = set()
+        self.listener: keyboard.Listener | None = None
+
+    def start(self) -> None:
+        self.listener = keyboard.Listener(on_press=self._on_press)
+        self.listener.daemon = True
+        self.listener.start()
+
+    def _on_press(self, key) -> None:
+        custom = (isinstance(key, keyboard.KeyCode) and key.char is not None
+                  and key.char.casefold() == self.stop_key)
+        if key == keyboard.Key.esc or custom:
+            self.stop.set()
+            self.release_all()
+
+    def _send(self, key: str, up: bool) -> None:
+        scan = self.SCAN.get(key.casefold())
+        if scan is None:
+            raise ValueError(f"Unsupported key {key!r}; use a documented key name")
+        flags = self.KEYEVENTF_SCANCODE | (self.KEYEVENTF_KEYUP if up else 0)
+        inp = _INPUT(self.INPUT_KEYBOARD, _INPUTUNION(ki=_KEYBDINPUT(0, scan, flags, 0, 0)))
+        if ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp)) != 1:
+            raise OSError("SendInput failed")
+
+    def press(self, action: str, hwnd: int, duration: float = 0.045) -> bool:
+        key = self.bindings[action]
+        with self.guard:
+            if self.stop.is_set() or win32gui.GetForegroundWindow() != hwnd:
+                return False
+            self._send(key, False)
+            self.held.add(key)
+        time.sleep(duration)
+        with self.guard:
+            self._release(key)
+        return not self.stop.is_set()
+
+    def _release(self, key: str) -> None:
+        if key in self.held:
+            self._send(key, True)
+            self.held.discard(key)
+
+    def release_all(self) -> None:
+        with self.guard:
+            for key in tuple(self.held):
+                try:
+                    self._release(key)
+                except OSError:
+                    self.held.discard(key)
+
+    def close(self) -> None:
+        self.stop.set()
+        self.release_all()
+        if self.listener:
+            self.listener.stop()

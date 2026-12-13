@@ -1,0 +1,18 @@
+window_title_contains: FCEUX
+rom_label: Tetris_USA_1_1
+mode: realtime
+capture_fps: 60
+strategy: balanced
+calibration_file: config.yaml
+keys:
+  left: left
+  right: right
+  down: down
+  rotate_a: x
+  rotate_b: z
+stop_key: esc
+vision:
+  min_cell_value: 42
+  min_cell_saturation: 28
+  confidence_threshold: 0.72
+  digit_templates: assets/digit_templates
