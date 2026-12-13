@@ -2,7 +2,7 @@ window_title_contains: FCEUX
 rom_label: Tetris_USA_1_1
 mode: realtime
 capture_fps: 60
-strategy: balanced
+strategy: tetris
 calibration_file: config.yaml
 keys:
   left: left

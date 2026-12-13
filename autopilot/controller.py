@@ -39,7 +39,8 @@ class SafeController:
     SCAN = {"left": 0x4B, "right": 0x4D, "down": 0x50, "up": 0x48,
             "x": 0x2D, "z": 0x2C, "a": 0x1E, "s": 0x1F,
             "space": 0x39, "enter": 0x1C}
-    KEYEVENTF_SCANCODE, KEYEVENTF_KEYUP = 0x0008, 0x0002
+    EXTENDED_KEYS = {"left", "right", "down", "up"}
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_SCANCODE, KEYEVENTF_KEYUP = 0x0001, 0x0008, 0x0002
     INPUT_KEYBOARD = 1
 
     def __init__(self, bindings: dict[str, str], stop_key: str = "esc"):
@@ -63,13 +64,23 @@ class SafeController:
             self.release_all()
 
     def _send(self, key: str, up: bool) -> None:
-        scan = self.SCAN.get(key.casefold())
+        normalized = key.casefold()
+        scan = self.SCAN.get(normalized)
         if scan is None:
             raise ValueError(f"Unsupported key {key!r}; use a documented key name")
-        flags = self.KEYEVENTF_SCANCODE | (self.KEYEVENTF_KEYUP if up else 0)
+        flags = self._flags(normalized, up)
         inp = _INPUT(self.INPUT_KEYBOARD, _INPUTUNION(ki=_KEYBDINPUT(0, scan, flags, 0, 0)))
         if ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp)) != 1:
             raise OSError("SendInput failed")
+
+    @classmethod
+    def _flags(cls, key: str, up: bool) -> int:
+        flags = cls.KEYEVENTF_SCANCODE
+        if key.casefold() in cls.EXTENDED_KEYS:
+            flags |= cls.KEYEVENTF_EXTENDEDKEY
+        if up:
+            flags |= cls.KEYEVENTF_KEYUP
+        return flags
 
     def press(self, action: str, hwnd: int, duration: float = 0.045) -> bool:
         key = self.bindings[action]

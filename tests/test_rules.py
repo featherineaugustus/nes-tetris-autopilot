@@ -1,6 +1,6 @@
 from autopilot.nes_rules import Board, gravity_frames, level_for, line_score, rotations, soft_drop_score
 from autopilot.simulator import legal_landings, resulting_board
-from autopilot.planner import plan
+from autopilot.planner import _route, board_utility, plan
 
 
 def test_gravity_table_and_high_levels():
@@ -52,6 +52,16 @@ def test_planner_route_reaches_spawn_column():
     placement = plan(Board.empty(), "T", start=(0, 3, 0))
     assert placement is not None
     assert placement.route
+
+
+def test_planner_can_use_counterclockwise_rotation():
+    assert _route(Board.empty(), "T", (0, 3, 0), (3, 3)) == ("rotate_b",)
+
+
+def test_tetris_strategy_rewards_four_line_clears_over_single_line_clears():
+    tetris_board = Board.empty()
+    single_board = Board.empty()
+    assert board_utility(tetris_board, 4, "tetris") > board_utility(single_board, 1, "tetris")
 
 
 def test_four_line_clear_and_line_score():

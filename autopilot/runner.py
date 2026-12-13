@@ -33,9 +33,11 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
     last_decision = 0.0
     last_logged = None
     last_wait_notice = 0.0
+    last_full_board_notice = 0.0
     last_focus_notice = 0.0
     last_capture_notice = 0.0
     pending_input: tuple[str, str, int, int, int, float] | None = None
+    blocked_pose: tuple[str, int, int, int] | None = None
     try:
         while not controller.stop.is_set():
             try:
@@ -60,8 +62,13 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
             if pose is None and sum(map(sum, state.board.rows)) >= 180:
                 if not dry_run:
                     controller.release_all()
-                print("Stopping: no moving piece is visible and the board estimate is nearly full")
-                break
+                now = time.monotonic()
+                if now - last_full_board_notice >= 2.0:
+                    print("Waiting: no moving piece is visible and the board looks full; "
+                          "start or restart a game to resume. Press ESC to exit.")
+                    last_full_board_notice = now
+                time.sleep(.5)
+                continue
             if not safety.accept(shot.timestamp, state.confidence, shot.image):
                 if not dry_run:
                     controller.release_all()
@@ -82,6 +89,11 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
                 continue
             if pose and time.monotonic() - last_decision > .06:
                 current, rotation, x, y = pose
+                if blocked_pose is not None:
+                    if pose == blocked_pose:
+                        time.sleep(max(0.0, 1.0 / max(1, config.capture_fps) - .003))
+                        continue
+                    blocked_pose = None
                 if pending_input is not None:
                     action, old_piece, old_rotation, old_x, old_y, sent_at = pending_input
                     if current != old_piece:
@@ -101,8 +113,9 @@ def run(config: AppConfig, dry_run: bool = False) -> None:
                             pending_input = None
                         elif time.monotonic() - sent_at > .2:
                             if not safety.mismatch():
-                                print("Stopping: three key taps did not match the observed piece movement")
-                                break
+                                blocked_pose = (current, rotation, x, y)
+                                safety.mismatch_count = 0
+                                print("Input not confirmed after three taps; pausing until the visible piece moves")
                             pending_input = None
                 placement = plan(state.board, current, state.next_piece, config.strategy,
                                  start=(rotation, x, y))

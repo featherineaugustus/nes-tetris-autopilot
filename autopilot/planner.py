@@ -18,7 +18,7 @@ class Placement:
 
 def _route(board: Board, piece: str, start: tuple[int, int, int],
            target: tuple[int, int]) -> tuple[str, ...] | None:
-    """Shortest horizontal/clockwise tap route at the observed height.
+    """Shortest horizontal/clockwise/counter-clockwise route at observed height.
 
     Gravity and NES frame timing are not simulated here; the caller reobserves
     after every tap and replans from the new visible pose.
@@ -33,7 +33,8 @@ def _route(board: Board, piece: str, start: tuple[int, int, int],
         if (rotation, x) == target:
             return path
         options = [("left", (rotation, x - 1)), ("right", (rotation, x + 1)),
-                   ("rotate_a", ((rotation + 1) % len(shapes), x))]
+                   ("rotate_a", ((rotation + 1) % len(shapes), x)),
+                   ("rotate_b", ((rotation - 1) % len(shapes), x))]
         for action, state in options:
             ri, px = state
             if state in visited or not board.can_place(shapes[ri], px, start_y):
@@ -43,7 +44,7 @@ def _route(board: Board, piece: str, start: tuple[int, int, int],
     return None
 
 
-def board_utility(board: Board, lines: int, strategy: str = "balanced") -> float:
+def board_utility(board: Board, lines: int, strategy: str = "tetris") -> float:
     heights = []
     holes = 0
     for x in range(10):
@@ -55,7 +56,16 @@ def board_utility(board: Board, lines: int, strategy: str = "balanced") -> float
     aggregate = sum(heights)
     bump = sum(abs(a - b) for a, b in zip(heights, heights[1:]))
     top = max(heights)
-    weights = {"survival": (1.0, 7.0, 0.55), "balanced": (3.0, 3.0, 0.5), "tetris": (5.0, 1.0, 0.35)}
+    if strategy == "tetris":
+        # NES A-Type awards 40/100/300/1200 points per 1/2/3/4-line clear,
+        # multiplied by level + 1. Preserve a four-deep edge well for I pieces.
+        rewards = (0.0, 1.0, 2.5, 7.5, 30.0)
+        edge_well = max(min(4, max(0, heights[1] - heights[0])),
+                        min(4, max(0, heights[8] - heights[9])))
+        return (6.0 * rewards[lines] + 2.0 * edge_well - 8 * holes
+                - 0.6 * aggregate - 0.35 * bump - top
+                - (100 if top >= 18 else 0))
+    weights = {"survival": (1.0, 7.0, 0.55), "balanced": (3.0, 3.0, 0.5)}
     line_weight, height_weight, bump_weight = weights.get(strategy, weights["balanced"])
     well = heights[9] - sum(heights[5:9]) / 4 if lines == 4 else 0
     return (line_weight * lines - 8 * holes - 0.6 * aggregate - bump_weight * bump
@@ -63,7 +73,7 @@ def board_utility(board: Board, lines: int, strategy: str = "balanced") -> float
 
 
 def plan(board: Board, piece: str, next_piece: str | None = None,
-         strategy: str = "balanced",
+         strategy: str = "tetris",
          start: tuple[int, int, int] | None = None,
          beam_width: int = 6) -> Placement | None:
     candidates: list[tuple[Placement, Board]] = []

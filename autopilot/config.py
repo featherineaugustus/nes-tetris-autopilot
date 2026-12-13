@@ -21,7 +21,7 @@ class AppConfig:
     rom_label: str = "Tetris_USA_1_1"
     mode: str = "realtime"
     capture_fps: int = 60
-    strategy: str = "balanced"
+    strategy: str = "tetris"
     calibration_file: str = "config.yaml"
     keys: dict[str, str] = field(default_factory=lambda: {
         "left": "left", "right": "right", "down": "down", "rotate_a": "z", "rotate_b": "x"
