@@ -1,6 +1,6 @@
 from autopilot.nes_rules import Board, gravity_frames, level_for, line_score, rotations, soft_drop_score
 from autopilot.simulator import legal_landings, resulting_board
-from autopilot.planner import _best_future_utility, _route, board_utility, plan
+from autopilot.planner import _best_future_utility, _route, board_utility, plan, route_to_landing
 
 
 def test_gravity_table_and_high_levels():
@@ -54,8 +54,52 @@ def test_planner_route_reaches_spawn_column():
     assert placement.route
 
 
-def test_planner_can_use_counterclockwise_rotation():
-    assert _route(Board.empty(), "T", (0, 3, 0), (3, 3)) == ("rotate_b",)
+def test_fast_gravity_planner_prefers_a_quicker_route():
+    board = Board.empty()
+    slow = plan(board, "T", strategy="tetris", start=(0, 3, 5), level=0)
+    fast = plan(board, "T", strategy="tetris", start=(0, 3, 5), level=29)
+    assert slow is not None and fast is not None
+    assert len(fast.route) < len(slow.route)
+
+
+def test_planner_rotates_around_the_nes_pivot():
+    assert _route(Board.empty(), "T", (0, 3, 0), (3, 4)) == ("rotate_b",)
+
+
+def test_planner_can_tuck_under_an_overhang():
+    board = Board.empty()
+    board.rows[17][0] = 1
+    board.rows[19][4:] = [1] * 6
+    assert route_to_landing(board, "O", (0, 1, 16), (0, 0, 18), 0) == (
+        "wait", "wait", "left"
+    )
+
+
+def test_planner_can_finish_a_placement_with_a_spin():
+    board = Board.empty()
+    board.rows[-4:] = [list(map(int, row)) for row in (
+        "0100100001", "0000101010", "1001000101", "0000011000",
+    )]
+    target = (0, 1, 16)
+    assert target not in {(r, x, y) for r, x, y, _ in legal_landings(board, "T")}
+    route = route_to_landing(board, "T", (0, 3, 13), target, 0)
+    assert route is not None and "wait" in route and route[-1] == "rotate_a"
+
+
+def test_search_reaches_t_s_and_z_spins_at_level_19():
+    cases = (
+        ("T", ("1001010010", "1001100001", "0100010111", "0000000000"), (0, 5, 16)),
+        ("S", ("1110010011", "0000011001", "0110000110", "0000110001"), (0, 2, 16)),
+        ("Z", ("0011000001", "0000001010", "1000000111", "1000101010"), (0, 3, 17)),
+    )
+    for piece, rows, target in cases:
+        board = Board.empty()
+        board.rows[-4:] = [list(map(int, row)) for row in rows]
+        assert target not in {(r, x, y) for r, x, y, _ in legal_landings(board, piece)}
+        route = route_to_landing(board, piece, (0, 3, 13), target, 19)
+        assert route is not None and "wait" in route and route[-1].endswith(("rotate_a", "rotate_b"))
+        if piece in "TS":
+            assert any("+" in action for action in route)
 
 
 def test_tetris_strategy_rewards_four_line_clears_over_single_line_clears():
@@ -78,7 +122,25 @@ def test_next_piece_lookahead_counts_a_tetris_clear():
     board = Board.empty()
     for row in board.rows[-4:]:
         row[:9] = [1] * 9
-    assert _best_future_utility(board, "I", "tetris") > 100
+    future_utility = _best_future_utility(board, "I", "tetris")
+    assert future_utility is not None
+    assert future_utility > board_utility(board, 0, "tetris")
+
+
+def test_planner_completes_a_tetris_setup_and_takes_the_clear():
+    board = Board.empty()
+    for row in board.rows[-4:]:
+        row[:9] = [1] * 9
+    for row in board.rows[-4:-2]:
+        row[:2] = [0, 0]
+
+    setup = plan(board, "O", "I", start=(0, 4, 0), level=0)
+    assert setup is not None
+    assert board.lock(rotations("O")[setup.rotation], setup.x, setup.y) == (0, False)
+
+    clear = plan(board, "I", "T", start=(0, 3, 0), level=0)
+    assert clear is not None
+    assert board.lock(rotations("I")[clear.rotation], clear.x, clear.y) == (4, False)
 
 
 def test_four_line_clear_and_line_score():
@@ -95,6 +157,10 @@ def test_four_line_clear_and_line_score():
 def test_a_type_level_transition_thresholds():
     assert level_for(0, 9) == 0
     assert level_for(0, 10) == 1
-    assert level_for(5, 4) == 5
-    assert level_for(5, 5) == 6
-    assert level_for(9, 1) == 10
+    assert level_for(5, 59) == 5
+    assert level_for(5, 60) == 6
+    assert level_for(9, 100) == 10
+    assert level_for(18, 129) == 18
+    assert level_for(18, 130) == 19
+    assert level_for(18, 229) == 28
+    assert level_for(18, 230) == level_for(19, 230) == 29

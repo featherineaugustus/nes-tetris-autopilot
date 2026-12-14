@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 
-from .nes_rules import Board, rotations
-from .simulator import legal_landings, resulting_board
+from .nes_rules import Board, correction_pose, gravity_frames, rotate_pose, rotations
+from .dellacherie import evaluate_placement
+from .simulator import landing_y, legal_landings, resulting_board
+from .weights import BASELINE, BoardWeights
 
 
 @dataclass(frozen=True)
@@ -18,30 +21,85 @@ class Placement:
 
 def _route(board: Board, piece: str, start: tuple[int, int, int],
            target: tuple[int, int]) -> tuple[str, ...] | None:
-    """Shortest horizontal/clockwise/counter-clockwise route at observed height.
+    return next((path for pose, path in _routes(board, piece, start) if pose == target), None)
 
-    Gravity and NES frame timing are not simulated here; the caller reobserves
-    after every tap and replans from the new visible pose.
-    """
-    start_rotation, start_x, start_y = start
+
+def _routes(board: Board, piece: str, start: tuple[int, int, int]
+            ) -> Iterator[tuple[tuple[int, int], tuple[str, ...]]]:
+    """Yield shortest correction routes at the currently observed height."""
+    for (rotation, x, _), path in _pose_routes(board, piece, start, None):
+        yield (rotation, x), path
+
+
+def _pose_routes(board: Board, piece: str, start: tuple[int, int, int],
+                 level: int | None) -> Iterator[tuple[tuple[int, int, int], tuple[str, ...]]]:
+    """Search legal shifts, original NES rotations and optional gravity steps."""
     shapes = rotations(piece)
-    initial = (start_rotation % len(shapes), start_x)
-    queue = deque([(initial, ())])
-    visited = {initial}
+    queue = deque([(start, (), 0)])
+    visited = {start: 0}
+    max_moves = max(1, gravity_frames(level) // 2) if level is not None else 0
     while queue:
-        (rotation, x), path = queue.popleft()
-        if (rotation, x) == target:
-            return path
-        options = [("left", (rotation, x - 1)), ("right", (rotation, x + 1)),
-                   ("rotate_a", ((rotation + 1) % len(shapes), x)),
-                   ("rotate_b", ((rotation - 1) % len(shapes), x))]
+        pose, path, moves = queue.popleft()
+        rotation, x, y = pose
+        yield pose, path
+        options = []
+        if level is None or moves < max_moves:
+            options = [("left", (rotation, x - 1, y)), ("right", (rotation, x + 1, y)),
+                       ("rotate_a", rotate_pose(piece, pose, 1)),
+                       ("rotate_b", rotate_pose(piece, pose, -1))]
+            # The NES tests the shift first. A paired input can't go through a
+            # blocked intermediate pose, even when the final rotation fits.
+            if level is not None and len(shapes) > 1:
+                for direction, shifted in options[:2]:
+                    if board.can_place(shapes[rotation], shifted[1], shifted[2]):
+                        for turn in ("rotate_a", "rotate_b"):
+                            action = f"{direction}+{turn}"
+                            options.append((action, correction_pose(piece, pose, action)))
+        if level is not None:
+            options.append(("wait", (rotation, x, y + 1)))
         for action, state in options:
-            ri, px = state
-            if state in visited or not board.can_place(shapes[ri], px, start_y):
+            ri, px, py = state
+            steps = 0 if action == "wait" or level is None else moves + 1
+            if (steps >= visited.get(state, float("inf")) or py < -2
+                    or not board.can_place(shapes[ri], px, py)):
                 continue
-            visited.add(state)
-            queue.append((state, path + (action,)))
-    return None
+            visited[state] = steps
+            queue.append((state, path + (action,), steps))
+
+
+def _reachable_landings(board: Board, piece: str, start: tuple[int, int, int],
+                        level: int) -> dict[tuple[int, int, int], tuple[str, ...]]:
+    shapes = rotations(piece)
+    landings = {}
+    for (rotation, x, y), path in _pose_routes(board, piece, start, None):
+        landing = landing_y(board, shapes[rotation], x, y)
+        if landing is not None:
+            landings[rotation, x, landing] = path
+    # A tuck can only improve on a straight drop when there is a covered cell.
+    seen = 0
+    for row in board.rows:
+        occupied = sum(value << x for x, value in enumerate(row))
+        if seen & ~occupied:
+            break
+        seen |= occupied
+    else:
+        return landings
+    for (rotation, x, y), path in _pose_routes(board, piece, start, level):
+        if y >= 0 and not board.can_place(shapes[rotation], x, y + 1):
+            landings.setdefault((rotation, x, y), path)
+    return landings
+
+
+def route_to_landing(board: Board, piece: str, start: tuple[int, int, int],
+                     target: tuple[int, int, int], level: int) -> tuple[str, ...] | None:
+    shapes = rotations(piece)
+    for (rotation, x, y), route in _pose_routes(board, piece, start, None):
+        if (rotation, x) == target[:2] and landing_y(board, shapes[rotation], x, y) == target[2]:
+            return route
+    if board.can_place(shapes[target[0]], target[1], target[2] + 1):
+        return None
+    return next((path for pose, path in _pose_routes(board, piece, start, level)
+                 if pose == target), None)
 
 
 def board_utility(board: Board, lines: int, strategy: str = "tetris") -> float:
@@ -57,62 +115,89 @@ def board_utility(board: Board, lines: int, strategy: str = "tetris") -> float:
     bump = sum(abs(a - b) for a, b in zip(heights, heights[1:]))
     top = max(heights)
     if strategy == "tetris":
-        # NES A-Type awards 40/100/300/1200 points per 1/2/3/4-line clear,
-        # multiplied by level + 1. Preserve one four-deep right-edge well for I pieces.
-        rewards = (0.0, 1.0, 2.5, 7.5, 30.0)
-        edge_well = min(4, max(0, heights[8] - heights[9]))
-        well_overfill = max(0, heights[9] - heights[8])
-        # Noisy cell segmentation can make the simulator report old full rows too.
-        line_reward = rewards[min(max(0, lines), 4)]
-        return (6.0 * line_reward + 4.0 * edge_well - 5.0 * well_overfill - 8 * holes
-                - 0.6 * aggregate - 0.35 * bump - top
-                - (100 if top >= 18 else 0))
-    weights = {"survival": (1.0, 7.0, 0.55), "balanced": (3.0, 3.0, 0.5)}
-    line_weight, height_weight, bump_weight = weights.get(strategy, weights["balanced"])
+        rewards = (0.0, 1.0, 3.0, 6.0, 45.0)
+        # A vertical I stops on the highest block in column 9. Only the four
+        # rows immediately above that block can contribute to its clear.
+        well_floor = 20 - heights[9]
+        well_rows = board.rows[max(0, well_floor - 4):well_floor]
+        well_progress = 0.0
+        if len(well_rows) == 4:
+            for row in well_rows:
+                filled = sum(row[:9])
+                well_progress += 0.8 * filled + 1.0 * max(0, filled - 6) ** 2
+        room = min(1.0, max(0.0, (17 - top) / 5))
+        danger = max(0, top - 12)
+        return (rewards[min(max(0, lines), 4)] + room * (well_progress - 2.0 * heights[9])
+                - 8.0 * holes - 0.6 * aggregate - 0.5 * bump - 3.0 * top
+                - 1.5 * danger * danger - (100 if top >= 18 else 0))
+    line_weight, height_weight, bump_weight = (
+        (1.0, 7.0, 0.55) if strategy == "survival" else (3.0, 3.0, 0.5)
+    )
     well = heights[9] - sum(heights[5:9]) / 4 if lines == 4 else 0
     return (line_weight * lines - 8 * holes - 0.6 * aggregate - bump_weight * bump
             - height_weight * top + 0.7 * well - (100 if top >= 18 else 0))
 
 
-def _best_future_utility(board: Board, piece: str, strategy: str) -> float | None:
+def _best_future_utility(board: Board, piece: str, strategy: str,
+                         weights: BoardWeights = BASELINE) -> float | None:
     scores = []
     for _, x, y, cells in legal_landings(board, piece):
         future_board, future_lines, topout = resulting_board(board, cells, x, y)
         if not topout:
-            scores.append(board_utility(future_board, future_lines, strategy))
+            scores.append(evaluate_placement(board, future_board, cells, y, future_lines, weights)
+                          if strategy == "level29" else board_utility(future_board, future_lines, strategy))
     return max(scores, default=None)
 
 
 def plan(board: Board, piece: str, next_piece: str | None = None,
          strategy: str = "tetris",
          start: tuple[int, int, int] | None = None,
-         beam_width: int = 6) -> Placement | None:
+         beam_width: int = 6,
+         level: int | None = None,
+         capture_fps: int = 60,
+         weights: BoardWeights = BASELINE) -> Placement | None:
     candidates: list[tuple[Placement, Board]] = []
-    for rotation, x, y, cells in legal_landings(board, piece):
-        route: tuple[str, ...] = ()
-        if start is not None:
-            found = _route(board, piece, start, (rotation, x))
-            if found is None:
-                continue
-            route = found
+    shapes = rotations(piece)
+    if start is None:
+        landings = {(r, x, y): () for r, x, y, _ in legal_landings(board, piece)}
+    else:
+        landings = _reachable_landings(board, piece, start, level or 0)
+    for (rotation, x, y), route in landings.items():
+        cells = shapes[rotation]
+        timing_penalty = 0.0
+        if start is not None and level is not None:
+            rows_to_land = max(1, y - start[2])
+            frames_to_land = rows_to_land * gravity_frames(max(0, level))
+            # A tap includes key down/up plus a fresh capture before the next
+            # correction. Budget two NES frames per route action at 60 Hz.
+            frames_for_route = sum(action != "wait" for action in route) * max(1, round(120 / max(1, capture_fps))) + 1
+            ratio = frames_for_route / frames_to_land
+            urgency = max(0.0, ratio - 0.35)
+            timing_penalty = 60.0 * urgency * urgency + 100.0 * max(0.0, ratio - 0.9)
         after, lines, topout = resulting_board(board, cells, x, y)
         if topout:
             continue
-        score = board_utility(after, lines, strategy)
+        score = (evaluate_placement(board, after, cells, y, lines, weights)
+                 if strategy == "level29" else board_utility(after, lines, strategy))
+        score -= timing_penalty + ((weights.tuck if strategy == "level29" else 2.0)
+                                   if "wait" in route else 0.0)
         candidate = Placement(rotation, x, y, score, route)
         candidates.append((candidate, after))
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0].utility, reverse=True)
-    beam = (candidates if strategy == "tetris" else
-            candidates[:max(1, beam_width)] if next_piece else candidates[:1])
+    beam = candidates[:max(1, beam_width)] if next_piece else candidates[:1]
     best: Placement | None = None
     for candidate, after in beam:
         score = candidate.utility
         if next_piece:
-            best_future = _best_future_utility(after, next_piece, strategy)
-            if best_future is not None:
-                score += (0.65 if strategy == "tetris" else 0.35) * best_future
+            best_future = _best_future_utility(after, next_piece, strategy, weights)
+            if best_future is None:
+                score -= 1000.0
+            else:
+                lookahead_weight = (1.25 if strategy == "tetris" and next_piece == "I"
+                                    else 0.65 if strategy in ("tetris", "level29") else 0.35)
+                score += lookahead_weight * best_future
         scored = Placement(candidate.rotation, candidate.x, candidate.y, score, candidate.route)
         if best is None or scored.utility > best.utility:
             best = scored

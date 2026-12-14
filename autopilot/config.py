@@ -21,7 +21,8 @@ class AppConfig:
     rom_label: str = "Tetris_USA_1_1"
     mode: str = "realtime"
     capture_fps: int = 60
-    strategy: str = "tetris"
+    strategy: str = "level29"
+    record_games: bool = False
     calibration_file: str = "config.yaml"
     keys: dict[str, str] = field(default_factory=lambda: {
         "left": "left", "right": "right", "down": "down", "rotate_a": "z", "rotate_b": "x"
@@ -31,6 +32,7 @@ class AppConfig:
     next_piece: ROI | None = None
     hud: dict[str, ROI] = field(default_factory=dict)
     vision: dict[str, Any] = field(default_factory=dict)
+    directory: Path = field(default_factory=Path.cwd, init=False, repr=False)
 
     @classmethod
     def load(cls, path: str | Path) -> "AppConfig":
@@ -41,8 +43,9 @@ class AppConfig:
             return ROI(**{k: int(value[k]) for k in ("left", "top", "width", "height")})
         config = cls(**{k: v for k, v in raw.items() if k in {
             "window_title_contains", "rom_label", "mode", "capture_fps", "strategy",
-            "calibration_file", "keys", "stop_key", "vision"
+            "calibration_file", "keys", "stop_key", "vision", "record_games"
         }})
+        config.directory = Path(path).resolve().parent
         config.board = roi(raw.get("board"))
         config.next_piece = roi(raw.get("next_piece"))
         config.hud = {name: parsed for name, value in (raw.get("hud") or {}).items()
@@ -52,9 +55,10 @@ class AppConfig:
     def save(self, path: str | Path) -> None:
         raw = {k: getattr(self, k) for k in (
             "window_title_contains", "rom_label", "mode", "capture_fps", "strategy",
-            "calibration_file", "keys", "stop_key", "vision"
+            "calibration_file", "keys", "stop_key", "vision", "record_games"
         )}
         raw["board"] = vars(self.board) if self.board else None
         raw["next_piece"] = vars(self.next_piece) if self.next_piece else None
         raw["hud"] = {name: vars(value) for name, value in self.hud.items()}
         Path(path).write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+        self.directory = Path(path).resolve().parent

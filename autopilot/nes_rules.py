@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 WIDTH, HEIGHT = 10, 20
 SHAPES: dict[str, tuple[tuple[int, int], ...]] = {
@@ -15,6 +16,7 @@ SHAPES: dict[str, tuple[tuple[int, int], ...]] = {
 }
 
 
+@lru_cache(maxsize=None)
 def rotations(piece: str) -> tuple[tuple[tuple[int, int], ...], ...]:
     cells = SHAPES[piece]
     out = []
@@ -26,6 +28,38 @@ def rotations(piece: str) -> tuple[tuple[tuple[int, int], ...], ...]:
             out.append(norm)
         cells = tuple((y, -x) for x, y in cells)
     return tuple(out)
+
+
+# Bounding-box origins relative to the NES pivot, in the order of rotations().
+ROTATION_ORIGINS = {
+    "I": ((-2, 0), (0, -2)),
+    "O": ((-1, 0),),
+    "S": ((-1, 0), (0, -1)),
+    "Z": ((-1, 0), (0, -1)),
+    "T": ((-1, -1), (-1, -1), (-1, 0), (0, -1)),
+    "J": ((-1, -1), (-1, -1), (-1, 0), (0, -1)),
+    "L": ((-1, -1), (-1, -1), (-1, 0), (0, -1)),
+}
+
+
+def rotate_pose(piece: str, pose: tuple[int, int, int], direction: int) -> tuple[int, int, int]:
+    rotation, x, y = pose
+    origins = ROTATION_ORIGINS[piece]
+    target = (rotation + direction) % len(origins)
+    old_x, old_y = origins[rotation]
+    new_x, new_y = origins[target]
+    return target, x + new_x - old_x, y + new_y - old_y
+
+
+def correction_pose(piece: str, pose: tuple[int, int, int], action: str) -> tuple[int, int, int]:
+    """Apply a shift or rotation, with shift first for a paired input."""
+    rotation, x, y = pose
+    actions = action.split("+")
+    if actions[0] in ("left", "right"):
+        x += -1 if actions[0] == "left" else 1
+    if actions[-1] in ("rotate_a", "rotate_b"):
+        return rotate_pose(piece, (rotation, x, y), 1 if actions[-1] == "rotate_a" else -1)
+    return rotation, x, y
 
 
 def gravity_frames(level: int) -> int:
@@ -47,12 +81,12 @@ def gravity_frames(level: int) -> int:
 
 
 def level_for(starting_level: int, total_lines: int) -> int:
-    """A-Type level progression for the selectable 0–9 starting levels."""
-    if not 0 <= starting_level <= 9:
-        raise ValueError("starting level must be between 0 and 9")
+    """Return the A-Type level for a standard start from level 0 through 19."""
+    if not 0 <= starting_level <= 19:
+        raise ValueError("starting level must be between 0 and 19")
     if total_lines < 0:
         raise ValueError("total_lines must be nonnegative")
-    first_step = 10 - starting_level
+    first_step = min(10 * (starting_level + 1), max(100, 10 * starting_level - 50))
     if total_lines < first_step:
         return starting_level
     return starting_level + 1 + (total_lines - first_step) // 10
@@ -98,6 +132,6 @@ class Board:
 
 
 def spawn(piece: str) -> tuple[tuple[tuple[int, int], ...], int, int]:
-    cells = rotations(piece)[0]
-    # NES pieces spawn partly above the visible well; board coordinates use y=0 at top.
-    return cells, 3 if piece != "O" else 3, -1 if piece != "O" else 0
+    rotation = 2 if piece in "TJL" else 0
+    offset_x, offset_y = ROTATION_ORIGINS[piece][rotation]
+    return rotations(piece)[rotation], 5 + offset_x, offset_y

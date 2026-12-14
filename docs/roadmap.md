@@ -126,30 +126,34 @@ Prefer a clean right-side well and flat, hole-free stacking when safe. Support `
 
 ```text
 nes-tetris-autopilot/
-├── PLAN.md
-├── README.md
-├── pyproject.toml
-├── config.example.yaml
-├── autopilot/
-│   ├── __main__.py
-│   ├── capture.py
-│   ├── calibration.py
-│   ├── vision.py
-│   ├── ocr.py
-│   ├── tracker.py
-│   ├── nes_rules.py
-│   ├── simulator.py
-│   ├── planner.py
-│   ├── controller.py
-│   ├── safety.py
-│   └── runner.py
-├── assets/digit_templates/
-├── tests/
-├── tools/replay.py
-└── docs/
-    ├── setup_fceux.md
-    ├── vision_calibration.md
-    └── performance.md
+??? AGENTS.md
+??? README.md
+??? pyproject.toml
+??? config.example.yaml
+??? autopilot/
+?   ??? capture.py
+?   ??? calibration.py
+?   ??? vision.py
+?   ??? ocr.py
+?   ??? tracker.py
+?   ??? nes_rules.py
+?   ??? simulator.py
+?   ??? planner.py
+?   ??? controller.py
+?   ??? safety.py
+?   ??? runner.py
+?   ??? launcher.py
+??? assets/digit_templates/
+??? tests/
+??? tools/
+?   ??? build_windows.ps1
+?   ??? benchmark.py
+?   ??? replay.py
+??? docs/
+    ??? roadmap.md
+    ??? setup_fceux.md
+    ??? vision_calibration.md
+    ??? performance.md
 ```
 
 ## 6. Implementation phases and acceptance criteria
@@ -181,6 +185,27 @@ Implement these CLI commands as part of the project. Dry-run must draw/log decis
 ## 8. Instructions to the coding agent
 
 Implement the entire project in phases, starting with a working low-level prototype rather than an elaborate UI. Read this plan, create the files, add tests and run all tests available in your environment. Keep modules small, typed and documented. Do not substitute a generic modern Tetris simulator or read emulator RAM, use Lua memory hooks, inspect ROM internals, or obtain hidden game information. The game state must come from visible screen pixels; keyboard controls are the only gameplay actuation. Use recorded/synthetic fixtures for automated tests when FCEUX is unavailable. Do not claim real emulator validation unless it was actually performed. Document the local calibration steps and any manual validation remaining. Continue through all phases where feasible without asking unnecessary questions.
+
+## Remaining work
+
+## High-Speed Gameplay
+
+- [ ] Measure and tune horizontal hyper-tap burst size at levels 19-29; same-direction taps are now batched and verified from pixels, while rotations remain single-step.
+- [ ] Replace the planner's rough two-frames-per-correction budget with frame-by-frame NES gravity, DAS, rotation, and lock timing; keep a safe reachable fallback when time is short.
+- [ ] Avoid soft-drop input when natural gravity is already one row per frame; measure whether down input adds value at levels 19-29.
+- [ ] Validate key pulse duration and arrow/rotation mappings against FCEUX 2.2 on real gameplay at levels 18, 19, and 29.
+
+## Vision and Planning
+
+- [ ] Extend active-piece tracking to fast falls, line-clear animations, and flashing game-over frames using screen capture only. A stale pose is now reused only if it can still descend.
+- [ ] Verify the board, next-piece, score, line, and level ROIs across common FCEUX window sizes and display scaling settings.
+- [ ] Tune the Tetris-first strategy with replayable screen captures. Measure Tetris clears, stack height, holes, input misses, and top-outs; keep the right-side I well only when the board state supports it.
+- [ ] Add integration tests for missed taps, repeated piece types, fast gravity, and uncertain OCR without reading emulator memory.
+
+## Release Checks
+
+- [ ] Run sustained live trials at starting levels 0, 9, 18, 19, and 29; record scores and survival time.
+- [ ] Update setup and troubleshooting docs with tested FCEUX controller mappings, calibration examples, and known high-level limitations.
 
 ## References
 

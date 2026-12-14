@@ -15,6 +15,14 @@ def test_vision_reads_bright_locked_cells_from_synthetic_board():
     assert sum(map(sum, state.board.rows)) == 2
 
 
+def test_vision_abstains_when_calibration_size_does_not_match():
+    frame = np.zeros((200, 100, 3), dtype=np.uint8)
+    vision = Vision(ROI(0, 0, 100, 200), expected_size=(100, 100))
+    state = vision.recognize(frame)
+    assert state.confidence == 0.0
+    assert state.active_cells == []
+
+
 def test_next_preview_shape_recognition():
     frame = np.zeros((100, 100, 3), dtype=np.uint8)
     # A saturated, blocky T silhouette in the preview ROI.
@@ -69,6 +77,22 @@ def test_active_piece_tracks_movement_and_holds_between_changed_frames():
         moved[(row+1)*10:(row+2)*10, col*10:(col+1)*10] = (255, 255, 255)
     next_state = vision.recognize(moved)
     assert next_state.active_cells == [(row+1, col) for row, col in cells]
+
+
+def test_locked_piece_is_not_reused_as_a_stale_active_piece():
+    roi = ROI(0, 0, 100, 200)
+    frame = np.zeros((200, 100, 3), dtype=np.uint8)
+    cells = [(18, 4), (19, 3), (19, 4), (19, 5)]
+    for row, col in cells:
+        frame[row*10:(row+1)*10, col*10:(col+1)*10] = (255, 255, 255)
+    vision = Vision(roi)
+    vision.recognize(frame)
+    changed = frame.copy()
+    changed[181:189, 41:49] = (200, 200, 200)
+    vision.recognize(changed)
+    settled = vision.recognize(changed)
+    assert settled.active_cells == []
+    assert sum(map(sum, settled.board.rows)) == 4
 
 
 def test_full_game_over_stripes_are_not_misread_as_a_piece():

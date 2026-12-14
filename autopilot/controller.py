@@ -83,15 +83,42 @@ class SafeController:
         return flags
 
     def press(self, action: str, hwnd: int, duration: float = 0.045) -> bool:
+        keys = tuple(dict.fromkeys(self.bindings[name] for name in action.split("+")))
+        pressed = []
+        try:
+            with self.guard:
+                if self.stop.is_set() or win32gui.GetForegroundWindow() != hwnd:
+                    return False
+                for key in keys:
+                    self._send(key, False)
+                    self.held.add(key)
+                    pressed.append(key)
+            self.stop.wait(duration)
+            return not self.stop.is_set()
+        finally:
+            with self.guard:
+                for key in pressed:
+                    self._release(key)
+
+    def tap_burst(self, action: str, count: int, hwnd: int,
+                  frame_seconds: float = 1 / 60) -> bool:
+        """Send fresh press edges rapidly, with a release frame between taps."""
+        if action not in ("left", "right"):
+            raise ValueError("tap_burst only supports horizontal directions")
+        if count < 1:
+            return True
         key = self.bindings[action]
-        with self.guard:
-            if self.stop.is_set() or win32gui.GetForegroundWindow() != hwnd:
-                return False
-            self._send(key, False)
-            self.held.add(key)
-        time.sleep(duration)
-        with self.guard:
-            self._release(key)
+        for index in range(count):
+            with self.guard:
+                if self.stop.is_set() or win32gui.GetForegroundWindow() != hwnd:
+                    return False
+                self._send(key, False)
+                self.held.add(key)
+            time.sleep(frame_seconds)
+            with self.guard:
+                self._release(key)
+            if index + 1 < count:
+                time.sleep(frame_seconds)
         return not self.stop.is_set()
 
     def _release(self, key: str) -> None:

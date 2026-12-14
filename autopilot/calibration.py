@@ -15,6 +15,7 @@ def calibrate(config: AppConfig, output: str | Path) -> None:
         monitor = capture.screen.monitors[0]
     finally:
         capture.close()
+    config.vision["calibration_client_size"] = [int(frame.shape[1]), int(frame.shape[0])]
     title = "FCEUX calibration"
     cv2.namedWindow(title, cv2.WINDOW_NORMAL)
     cv2.imshow(title, frame)

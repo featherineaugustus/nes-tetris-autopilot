@@ -20,7 +20,12 @@ def main() -> int:
     if not config.board:
         parser.error("config must contain a calibrated board ROI")
     vision = Vision(config.board, config.next_piece, config.hud,
-                    str(config.vision.get("digit_templates", "assets/digit_templates")))
+                    str(config.vision.get("digit_templates", "assets/digit_templates")),
+                    int(config.vision.get("min_cell_value", 72)),
+                    expected_size=(
+                        tuple(reversed(config.vision["calibration_client_size"]))
+                        if len(config.vision.get("calibration_client_size", [])) == 2 else None
+                    ))
     for path in sorted(args.folder.glob("*.png")):
         image = cv2.imread(str(path))
         if image is None:

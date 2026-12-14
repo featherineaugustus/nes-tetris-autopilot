@@ -1,4 +1,7 @@
 .venv/
+build/
+dist/
+*.spec
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -7,3 +10,5 @@ config.yaml
 assets/digit_templates/*.png
 captures/
 replays/
+recordings/
+level29.weights.json
