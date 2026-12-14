@@ -29,3 +29,13 @@ def test_runner_batches_hypertaps_and_verifies_the_final_pose():
     assert action_reached(burst, "T", (0, 3, 5), (0, 6, 8))
     assert not action_reached(burst, "T", (0, 3, 5), (0, 5, 8))
     assert next_actions(("wait", "rotate_a"), 17, 18) == ()
+
+
+def test_open_loop_sequence_stops_at_wait_and_fits_gravity():
+    from autopilot.runner import next_sequence, sequence_reached
+    route = ("left", "rotate_a", "left+rotate_a", "wait", "right")
+    assert next_sequence(route, 2, 18, 0) == route[:3]
+    assert len(next_sequence(("left",) * 9, 4, 5, 19)) == 1  # 2 frames per row leaves one input
+    assert len(next_sequence(("left",) * 9, 0, 18, 29)) == 8  # 18 frames at 30 Hz
+    assert sequence_reached(("left", "rotate_a"), "T", (0, 3, 5), (1, 2, 7))
+    assert not sequence_reached(("left", "rotate_a"), "T", (0, 3, 5), (1, 3, 7))

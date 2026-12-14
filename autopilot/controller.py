@@ -7,6 +7,8 @@ from threading import Event, RLock
 import win32gui
 from pynput import keyboard
 
+from .nes_rules import HYPERTAP_FRAMES
+
 
 class _KEYBDINPUT(ctypes.Structure):
     _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort),
@@ -32,6 +34,14 @@ class _INPUTUNION(ctypes.Union):
 class _INPUT(ctypes.Structure):
     _anonymous_ = ("payload",)
     _fields_ = [("type", ctypes.c_ulong), ("payload", _INPUTUNION)]
+
+
+def precise_sleep(seconds: float) -> None:
+    """Sleep accurately: Windows timers are coarse, so spin for the final stretch."""
+    end = time.perf_counter() + seconds
+    while (left := end - time.perf_counter()) > 0:
+        if left > .003:
+            time.sleep(left - .002)
 
 
 class SafeController:
@@ -119,6 +129,29 @@ class SafeController:
                 self._release(key)
             if index + 1 < count:
                 time.sleep(frame_seconds)
+        return not self.stop.is_set()
+
+    def play_sequence(self, actions: tuple[str, ...], hwnd: int,
+                      frame_seconds: float = 1 / 60) -> bool:
+        """Send a whole route open-loop at the NES ceiling (30 Hz): a one-frame press, then a one-frame release.
+
+        Paired actions (for example ``left+rotate_a``) press together so a shift and
+        a rotation share a frame, as the NES allows.
+        """
+        for index, action in enumerate(actions):
+            keys = tuple(dict.fromkeys(self.bindings[name] for name in action.split("+")))
+            with self.guard:
+                if self.stop.is_set() or win32gui.GetForegroundWindow() != hwnd:
+                    return False
+                for key in keys:
+                    self._send(key, False)
+                    self.held.add(key)
+            precise_sleep(frame_seconds)
+            with self.guard:
+                for key in keys:
+                    self._release(key)
+            if index + 1 < len(actions):
+                precise_sleep(frame_seconds * (HYPERTAP_FRAMES - 1))
         return not self.stop.is_set()
 
     def _release(self, key: str) -> None:

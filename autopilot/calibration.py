@@ -24,6 +24,8 @@ def calibrate(config: AppConfig, output: str | Path) -> None:
     cv2.resizeWindow(title, max(1, int(frame.shape[1] * scale)),
                      max(1, int(frame.shape[0] * scale)))
     cv2.waitKey(1)
+    print("Drag a box, then press ENTER or SPACE to confirm. Press ESC or C to cancel/skip. "
+          "The window's X button does not work during selection.")
     rect = cv2.selectROI(title, frame, showCrosshair=True, fromCenter=False)
     if rect[2] <= 0 or rect[3] <= 0:
         cv2.destroyAllWindows()

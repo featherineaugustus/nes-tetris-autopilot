@@ -62,6 +62,11 @@ def correction_pose(piece: str, pose: tuple[int, int, int], action: str) -> tupl
     return rotation, x, y
 
 
+# Hypertapping at the game's ceiling: the NES polls input once per frame, so the
+# fastest tap is a one-frame press and a one-frame release (30 Hz), sent open-loop.
+HYPERTAP_FRAMES = 2
+
+
 def gravity_frames(level: int) -> int:
     if level < 0:
         raise ValueError("level must be nonnegative")

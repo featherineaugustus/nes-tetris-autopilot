@@ -64,3 +64,37 @@ def test_burn_guard_discounts_a_safe_single_but_allows_a_rescue_clear():
     assert evaluate_placement(before, after, cells, 14, lines, guarded) == evaluate_placement(
         before, after, cells, 14, lines, normal
     )
+
+
+def test_stacker_prefers_tetris_and_discourages_early_burns():
+    from autopilot.dellacherie import evaluate_stacker
+    from autopilot.nes_rules import Board
+    before = Board.empty()
+    for row in before.rows[16:]:
+        row[:9] = [1] * 9
+    cells = ((0, 0), (0, 1), (0, 2), (0, 3))
+    after, lines, _ = (lambda b: (b, *b.lock(cells, 9, 16)))(before.clone())
+    assert lines == 4
+    tetris = evaluate_stacker(before, after, cells, 16, 4)
+    burn_board = Board.empty()
+    burn_board.rows[19][:9] = [1] * 9
+    burned, one, _ = (lambda b: (b, *b.lock(((0, 0),), 9, 19)))(burn_board.clone())
+    assert tetris > evaluate_stacker(burn_board, burned, ((0, 0),), 19, one)
+
+
+def test_surface_features_match_hand_counts():
+    from autopilot.dellacherie import surface_features
+
+    hole = Board.empty()
+    for y in (16, 17, 19):
+        hole.rows[y][2] = 1  # a column with a hole at row 18
+    hole_depth, hole_rows, bump, idep, ready, stack = surface_features(hole)
+    assert (hole_depth, hole_rows, bump, idep, stack) == (2, 1, 8, 0, 4)
+
+    pit = Board.empty()
+    for y in (17, 18, 19):
+        pit.rows[y][3] = pit.rows[y][5] = 1  # column 4 is a 3-deep, I-only pit
+    hole_depth, hole_rows, bump, idep, ready, stack = surface_features(pit)
+    assert (hole_depth, hole_rows, idep, stack) == (0, 0, 1, 3)
+    assert ready == 6 / 9  # six filled cells across the four rows above the well floor
+

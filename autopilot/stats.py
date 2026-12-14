@@ -17,6 +17,16 @@ class PlayerStats:
     confidence: float | None = None
     recording: str = ""
 
+    @property
+    def tetris_rate(self) -> float | None:
+        """Share of cleared lines that came from tetrises (4 x tetrises / lines)."""
+        return tetris_rate(self.clears)
+
+
+def tetris_rate(clears: tuple[int, int, int, int] | list[int]) -> float | None:
+    total = sum((index + 1) * count for index, count in enumerate(clears))
+    return 4 * clears[3] / total if total else None
+
 
 class ClearCounter:
     """Count clears only when two observations agree on the new locked board."""

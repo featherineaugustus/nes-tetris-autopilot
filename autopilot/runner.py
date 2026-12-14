@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import datetime
 from threading import Event
 
-from .nes_rules import Board, correction_pose, gravity_frames
+from .nes_rules import HYPERTAP_FRAMES, Board, correction_pose, gravity_frames
 from .capture import FceuxCapture
 from .config import AppConfig
 from .controller import SafeController
@@ -45,6 +45,28 @@ def next_actions(route: tuple[str, ...], current_y: int, landing_y: int,
         return (route[0],)
     action = next_action((), current_y, landing_y)
     return (action,) if action else ()
+
+
+def next_sequence(route: tuple[str, ...], current_y: int, landing_y: int,
+                  level: int | None) -> tuple[str, ...]:
+    """Return the route prefix that fits before gravity lands the piece (hypertap rate)."""
+    prefix = []
+    for action in route:
+        if action == "wait":
+            break
+        prefix.append(action)
+    rows = max(1, landing_y - current_y)
+    budget = max(1, gravity_frames(max(0, level or 0)) * rows // HYPERTAP_FRAMES - 1)
+    return tuple(prefix[:budget])
+
+
+def sequence_reached(actions: tuple[str, ...], piece: str, before: tuple[int, int, int],
+                     after: tuple[int, int, int]) -> bool:
+    """Confirm the rotation and column after an open-loop route (gravity moves y freely)."""
+    pose = before
+    for action in actions:
+        pose = correction_pose(piece, pose, action)
+    return after[:2] == pose[:2] and after[2] >= before[2]
 
 
 def input_timing(level: int | None) -> tuple[float, float]:
@@ -280,9 +302,13 @@ def run(config: AppConfig, dry_run: bool = False, *, stop: Event | None = None,
                         pending_input = None
                         safety.mismatch_count = 0
                     else:
-                        reached = action_reached(actions, current,
-                                                 (old_rotation, old_x, old_y),
-                                                 (rotation, x, y))
+                        if len(set(actions)) > 1 or "+" in actions[0]:
+                            reached = sequence_reached(actions, current, (old_rotation, old_x, old_y),
+                                                       (rotation, x, y))
+                        else:
+                            reached = action_reached(actions, current,
+                                                     (old_rotation, old_x, old_y),
+                                                     (rotation, x, y))
                         if reached:
                             record("confirmed", actions=actions, pose=pose,
                                    latency=time.monotonic() - sent_at)
@@ -340,13 +366,17 @@ def run(config: AppConfig, dry_run: bool = False, *, stop: Event | None = None,
                     last_decision = 0.0 if waiting_for_tuck else time.monotonic()
                     if not dry_run and pending_input is None:
                         # Correct horizontal/rotation first; soft-drop only when aligned.
-                        actions = next_actions(placement.route, y, placement.y)
+                        actions = next_sequence(placement.route, y, placement.y, state.level)
+                        if not actions or len(set(actions)) == 1 and "+" not in actions[0]:
+                            actions = next_actions(placement.route, y, placement.y)
                         # At 2 frames per row or faster, repeated soft-drop taps
                         # consume observation time without speeding up gravity.
                         if actions == ("down",) and state.level is not None and state.level >= 19:
                             actions = ()
                         if actions:
-                            if actions[0] in ("left", "right"):
+                            if len(set(actions)) > 1 or "+" in actions[0]:
+                                sent = controller.play_sequence(actions, shot.window)
+                            elif actions[0] in ("left", "right"):
                                 sent = controller.tap_burst(actions[0], len(actions), shot.window)
                             else:
                                 sent = controller.press(actions[0], shot.window, hold_seconds)

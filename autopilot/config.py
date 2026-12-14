@@ -21,7 +21,7 @@ class AppConfig:
     rom_label: str = "Tetris_USA_1_1"
     mode: str = "realtime"
     capture_fps: int = 60
-    strategy: str = "level29"
+    strategy: str = "stacker"
     record_games: bool = False
     calibration_file: str = "config.yaml"
     keys: dict[str, str] = field(default_factory=lambda: {

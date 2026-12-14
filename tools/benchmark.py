@@ -1,15 +1,33 @@
-"""Seeded synthetic planner benchmark; uses a uniform piece source, not ROM RNG."""
+"""Seeded synthetic planner benchmark; the default piece source mimics the NES reroll rule."""
 from __future__ import annotations
 
 import argparse
 import random
 import time
+from concurrent.futures import ProcessPoolExecutor
 from typing import NamedTuple
 
-from autopilot.nes_rules import Board, correction_pose, level_for, line_score, rotations, spawn
+from autopilot.nes_rules import (HYPERTAP_FRAMES, Board, correction_pose, gravity_frames, level_for,
+                                 line_score, rotations, spawn)
 from autopilot.planner import plan
 from autopilot.simulator import landing_y
 from autopilot.weights import BASELINE, BoardWeights
+
+
+def piece_sequence(rng: random.Random, count: int, source: str = "nes") -> list[str]:
+    """NES Tetris rolls 0-7 and rerolls once (0-6) on a 7 or a repeat of the last piece."""
+    if source == "uniform":
+        return [rng.choice("IOTSZJL") for _ in range(count)]
+    order = "TJZOSLI"  # NES spawn-table order
+    pieces: list[int] = []
+    previous = -1
+    for _ in range(count):
+        roll = rng.randrange(8)
+        if roll == 7 or roll == previous:
+            roll = rng.randrange(7)
+        pieces.append(roll)
+        previous = roll
+    return [order[i] for i in pieces]
 
 
 class GameResult(NamedTuple):
@@ -22,11 +40,11 @@ class GameResult(NamedTuple):
 
 def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = None,
          goal_lines: int | None = None, *, weights: BoardWeights = BASELINE,
-         stress: bool = False, goal_score: int = 0) -> GameResult:
+         stress: bool = False, goal_score: int = 0, source: str = "nes") -> GameResult:
     rng = random.Random(seed)
     errors = random.Random(seed ^ 0xCAB)
     board = Board.empty()
-    pieces = [rng.choice("IOTSZJL") for _ in range(piece_limit + 1)]
+    pieces = piece_sequence(rng, piece_limit + 1, source)
     cleared = 0
     tetrises = 0
     score = 0
@@ -55,6 +73,23 @@ def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = N
         if placement is None:
             break
         rotation, x, y = placement.rotation, placement.x, placement.y
+        if start is not None and level is not None:
+            # Enforce the 20 Hz open-loop tap budget: inputs beyond it never happen.
+            frames = max(1, y - start[2]) * gravity_frames(max(0, level))
+            budget = max(0, (frames - 1) // HYPERTAP_FRAMES)
+            taps = []
+            for action in placement.route:
+                if action == "wait":
+                    break
+                taps.append(action)
+            if len(taps) > budget:
+                pose = start
+                for action in taps[:budget]:
+                    pose = correction_pose(piece, pose, action)
+                bottom = landing_y(board, rotations(piece)[pose[0]], pose[1], pose[2])
+                if bottom is None:
+                    break
+                rotation, x, y = pose[0], pose[1], bottom
         inputs = sum(action != "wait" for action in placement.route)
         if miss and inputs and start is not None:
             r, px, py = start
@@ -92,32 +127,40 @@ def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = N
     return GameResult(played, cleared, height, tetrises, score)
 
 
+def _play_seed(job) -> GameResult:
+    seed, strategy, args = job
+    return play(seed, strategy, args.pieces, args.start_level, args.goal_lines,
+                stress=args.stress, goal_score=args.goal_score, source=args.source)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seeds", type=int, default=20)
     parser.add_argument("--pieces", type=int, default=500)
-    parser.add_argument("--strategy", action="append", choices=("survival", "balanced", "tetris", "level29"))
+    parser.add_argument("--strategy", action="append", choices=("survival", "balanced", "tetris", "level29", "stacker"))
     parser.add_argument("--start-level", type=int, choices=range(20))
     parser.add_argument("--goal-lines", type=int)
     parser.add_argument("--goal-score", type=int, choices=(0, 999999), default=0)
+    parser.add_argument("--source", choices=("nes", "uniform"), default="nes")
     parser.add_argument("--stress", action="store_true", help="inject simulated observation delays and missed taps")
     args = parser.parse_args()
     if args.stress and args.start_level is None:
         parser.error("--stress requires --start-level")
     started = time.perf_counter()
     for strategy in args.strategy or ("survival", "balanced", "tetris", "level29"):
-        outcomes = [play(seed, strategy, args.pieces, args.start_level, args.goal_lines,
-                         stress=args.stress, goal_score=args.goal_score)
-                    for seed in range(args.seeds)]
+        with ProcessPoolExecutor() as pool:
+            outcomes = list(pool.map(_play_seed, [(seed, strategy, args) for seed in range(args.seeds)],
+                                     chunksize=1))
         count = max(1, len(outcomes))
         goal = (f" goal={sum(x.lines >= args.goal_lines and x.score >= args.goal_score for x in outcomes)}/{count}"
                 if args.goal_lines is not None else "")
         print(f"{strategy}: pieces={sum(x[0] for x in outcomes)/count:.1f} "
               f"lines={sum(x[1] for x in outcomes)/count:.1f} "
               f"tetrises={sum(x[3] for x in outcomes)/count:.1f} "
+              f"tetris_rate={4 * sum(x[3] for x in outcomes) / max(1, sum(x[1] for x in outcomes)):.1%} "
               f"height={sum(x[2] for x in outcomes)/count:.1f} "
               f"score={sum(x.score for x in outcomes)/count:,.0f}{goal}", flush=True)
-    print(f"elapsed={time.perf_counter()-started:.3f}s seeds={args.seeds} source=uniform7")
+    print(f"elapsed={time.perf_counter()-started:.3f}s seeds={args.seeds} source={args.source}")
     return 0
 
 

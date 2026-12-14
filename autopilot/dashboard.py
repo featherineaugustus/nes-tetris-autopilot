@@ -49,7 +49,7 @@ class Dashboard:
                  fg=ACCENT, bg=BG).pack(anchor="w", pady=(2, 14))
 
         self.row(body, ("Score", "Lines", "Level"), primary=True)
-        self.row(body, ("Singles", "Doubles", "Triples", "Tetrises"))
+        self.row(body, ("Singles", "Doubles", "Triples", "Tetrises", "Tetris rate"))
         self.detail = tk.StringVar(value="Piece —     Next —     Time 00:00")
         tk.Label(body, textvariable=self.detail, bg=BG, fg=MUTED,
                  font=("Segoe UI", 10)).pack(anchor="w", pady=(11, 11))
@@ -84,7 +84,7 @@ class Dashboard:
             tk.Label(card, text=name, fg=MUTED, bg=PANEL,
                      font=("Segoe UI", 10)).pack(anchor="w")
             tk.Label(card, textvariable=self.values[name], bg=PANEL,
-                     fg=ACCENT if name == "Tetrises" else TEXT,
+                     fg=ACCENT if name.startswith("Tetris") else TEXT,
                      font=("Segoe UI", 21 if primary else 18, "bold")).pack(anchor="w")
 
     @staticmethod
@@ -187,6 +187,8 @@ class Dashboard:
             self.values[label].set(f"{value:,}" if value is not None else "—")
         for label, count in zip(("Singles", "Doubles", "Triples", "Tetrises"), self.stats.clears):
             self.values[label].set(str(count))
+        rate = self.stats.tetris_rate
+        self.values["Tetris rate"].set("—" if rate is None else f"{rate:.0%}")
         if self.worker and self.started_at is not None:
             self.elapsed = int(time.monotonic() - self.started_at)
         minutes, seconds = divmod(self.elapsed, 60)

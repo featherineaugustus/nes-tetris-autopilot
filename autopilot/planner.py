@@ -4,10 +4,14 @@ from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from .nes_rules import Board, correction_pose, gravity_frames, rotate_pose, rotations
-from .dellacherie import evaluate_placement
+from .nes_rules import HYPERTAP_FRAMES, Board, correction_pose, gravity_frames, rotate_pose, rotations
+from .dellacherie import evaluate_placement, evaluate_stacker
 from .simulator import landing_y, legal_landings, resulting_board
 from .weights import BASELINE, BoardWeights
+
+
+TIMING_FREE = 0.8
+DEEP_WEIGHT = 0.0  # expected third-piece reply; 0.5 was ~15x slower with no measurable gain
 
 
 @dataclass(frozen=True)
@@ -138,15 +142,46 @@ def board_utility(board: Board, lines: int, strategy: str = "tetris") -> float:
             - height_weight * top + 0.7 * well - (100 if top >= 18 else 0))
 
 
+def _evaluate(strategy: str, board, after, cells, y, lines, weights) -> float:
+    if strategy == "stacker":
+        return evaluate_stacker(board, after, cells, y, lines)
+    if strategy == "level29":
+        return evaluate_placement(board, after, cells, y, lines, weights)
+    return board_utility(after, lines, strategy)
+
+
 def _best_future_utility(board: Board, piece: str, strategy: str,
                          weights: BoardWeights = BASELINE) -> float | None:
     scores = []
     for _, x, y, cells in legal_landings(board, piece):
         future_board, future_lines, topout = resulting_board(board, cells, x, y)
         if not topout:
-            scores.append(evaluate_placement(board, future_board, cells, y, future_lines, weights)
-                          if strategy == "level29" else board_utility(future_board, future_lines, strategy))
+            scores.append(_evaluate(strategy, board, future_board, cells, y, future_lines, weights))
     return max(scores, default=None)
+
+
+def _top_futures(board: Board, piece: str, strategy: str, weights: BoardWeights,
+                 count: int) -> list[tuple[float, Board]]:
+    scored = []
+    for _, x, y, cells in legal_landings(board, piece):
+        after, lines, topout = resulting_board(board, cells, x, y)
+        if not topout:
+            scored.append((_evaluate(strategy, board, after, cells, y, lines, weights), after))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return scored[:count]
+
+
+def _deep_future_utility(board: Board, next_piece: str, strategy: str, weights: BoardWeights,
+                         width: int = 3) -> float | None:
+    """Best known-next placement, plus the average best reply over every unseen piece."""
+    best = None
+    for score, after in _top_futures(board, next_piece, strategy, weights, width):
+        replies = [top[0][0] for piece in "TJZOSLI"
+                   if (top := _top_futures(after, piece, strategy, weights, 1))]
+        total = score + DEEP_WEIGHT * (sum(replies) / len(replies) if replies else -1000.0)
+        if best is None or total > best:
+            best = total
+    return best
 
 
 def plan(board: Board, piece: str, next_piece: str | None = None,
@@ -168,18 +203,18 @@ def plan(board: Board, piece: str, next_piece: str | None = None,
         if start is not None and level is not None:
             rows_to_land = max(1, y - start[2])
             frames_to_land = rows_to_land * gravity_frames(max(0, level))
-            # A tap includes key down/up plus a fresh capture before the next
-            # correction. Budget two NES frames per route action at 60 Hz.
-            frames_for_route = sum(action != "wait" for action in route) * max(1, round(120 / max(1, capture_fps))) + 1
+            # Routes are hypertapped open-loop at 20 Hz (one press edge per
+            # HYPERTAP_FRAMES), so the whole fall time is usable; keep a margin.
+            frames_for_route = sum(action != "wait" for action in route) * HYPERTAP_FRAMES + 1
             ratio = frames_for_route / frames_to_land
-            urgency = max(0.0, ratio - 0.35)
-            timing_penalty = 60.0 * urgency * urgency + 100.0 * max(0.0, ratio - 0.9)
+            urgency = max(0.0, ratio - TIMING_FREE)
+            timing_penalty = (60.0 * urgency * urgency + 100.0 * max(0.0, ratio - 0.95)
+                              + (300.0 + 300.0 * (ratio - 1.0) if ratio > 1.0 else 0.0))
         after, lines, topout = resulting_board(board, cells, x, y)
         if topout:
             continue
-        score = (evaluate_placement(board, after, cells, y, lines, weights)
-                 if strategy == "level29" else board_utility(after, lines, strategy))
-        score -= timing_penalty + ((weights.tuck if strategy == "level29" else 2.0)
+        score = _evaluate(strategy, board, after, cells, y, lines, weights)
+        score -= timing_penalty + ((weights.tuck if strategy in ("level29", "stacker") else 2.0)
                                    if "wait" in route else 0.0)
         candidate = Placement(rotation, x, y, score, route)
         candidates.append((candidate, after))
@@ -191,12 +226,15 @@ def plan(board: Board, piece: str, next_piece: str | None = None,
     for candidate, after in beam:
         score = candidate.utility
         if next_piece:
-            best_future = _best_future_utility(after, next_piece, strategy, weights)
+            if strategy == "stacker" and DEEP_WEIGHT:
+                best_future = _deep_future_utility(after, next_piece, strategy, weights)
+            else:
+                best_future = _best_future_utility(after, next_piece, strategy, weights)
             if best_future is None:
                 score -= 1000.0
             else:
                 lookahead_weight = (1.25 if strategy == "tetris" and next_piece == "I"
-                                    else 0.65 if strategy in ("tetris", "level29") else 0.35)
+                                    else 0.9 if strategy == "stacker" else 0.65 if strategy in ("tetris", "level29") else 0.35)
                 score += lookahead_weight * best_future
         scored = Placement(candidate.rotation, candidate.x, candidate.y, score, candidate.route)
         if best is None or scored.utility > best.utility:

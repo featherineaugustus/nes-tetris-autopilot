@@ -24,7 +24,10 @@ if ($Clean) {
     }
 }
 
-& $python -m pip install "pyinstaller>=6.10"
+# Native tools log progress to stderr, which Windows PowerShell 5.1 treats as fatal under
+# "Stop". Their exit codes are checked explicitly below.
+$ErrorActionPreference = "Continue"
+& $python -m pip install --disable-pip-version-check "pyinstaller>=6.10"
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller installation failed." }
 
 $exampleData = (Join-Path $repoRoot "config.example.yaml") + ";."
@@ -37,6 +40,7 @@ $windowMode = if ($Console) { "--console" } else { "--windowed" }
     --add-data $exampleData `
     (Join-Path $repoRoot $entryPoint)
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
+$ErrorActionPreference = "Stop"
 
 $assetSource = Join-Path $repoRoot "assets"
 $assetTarget = Join-Path $distDir "assets"

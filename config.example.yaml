@@ -2,7 +2,7 @@ window_title_contains: FCEUX
 rom_label: Tetris_USA_1_1
 mode: realtime
 capture_fps: 60
-strategy: level29
+strategy: stacker
 record_games: false
 calibration_file: config.yaml
 keys:

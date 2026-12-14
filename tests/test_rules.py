@@ -1,4 +1,4 @@
-from autopilot.nes_rules import Board, gravity_frames, level_for, line_score, rotations, soft_drop_score
+from autopilot.nes_rules import HYPERTAP_FRAMES, Board, gravity_frames, level_for, line_score, rotations, soft_drop_score
 from autopilot.simulator import legal_landings, resulting_board
 from autopilot.planner import _best_future_utility, _route, board_utility, plan, route_to_landing
 
@@ -56,10 +56,10 @@ def test_planner_route_reaches_spawn_column():
 
 def test_fast_gravity_planner_prefers_a_quicker_route():
     board = Board.empty()
-    slow = plan(board, "T", strategy="tetris", start=(0, 3, 5), level=0)
-    fast = plan(board, "T", strategy="tetris", start=(0, 3, 5), level=29)
-    assert slow is not None and fast is not None
-    assert len(fast.route) < len(slow.route)
+    fast = plan(board, "T", strategy="tetris", start=(0, 3, 14), level=29)
+    assert fast is not None
+    # 4 rows at 1 frame each leave room for a single 30 Hz tap.
+    assert sum(action != "wait" for action in fast.route) * HYPERTAP_FRAMES + 1 <= 4
 
 
 def test_planner_rotates_around_the_nes_pivot():

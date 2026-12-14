@@ -199,6 +199,7 @@ Implement the entire project in phases, starting with a working low-level protot
 
 - [ ] Extend active-piece tracking to fast falls, line-clear animations, and flashing game-over frames using screen capture only. A stale pose is now reused only if it can still descend.
 - [ ] Verify the board, next-piece, score, line, and level ROIs across common FCEUX window sizes and display scaling settings.
+- [ ] Validate the 999,999-point `stacker` strategy in FCEUX; simulated maxouts are 67-77% on unseen seeds with a 56-57% Tetris rate (see docs/performance.md). Consider a compiled evaluator to allow deeper search.
 - [ ] Tune the Tetris-first strategy with replayable screen captures. Measure Tetris clears, stack height, holes, input misses, and top-outs; keep the right-side I well only when the board state supports it.
 - [ ] Add integration tests for missed taps, repeated piece types, fast gravity, and uncertain OCR without reading emulator memory.
 

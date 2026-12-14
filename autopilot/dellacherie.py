@@ -6,6 +6,12 @@ from .nes_rules import HEIGHT, WIDTH, Board
 from .weights import BoardWeights
 
 FULL = (1 << WIDTH) - 1
+_BITS = bytes.maketrans(b"\x00\x01", b"01")
+
+
+def row_masks(board: Board) -> list[int]:
+    """Row bitmasks (column x is bit x), built at C speed from the 0/1 cell lists."""
+    return [int(bytes(row[::-1]).translate(_BITS), 2) for row in board.rows]
 
 
 def board_features(board: Board) -> tuple[int, int, int, int]:
@@ -13,8 +19,7 @@ def board_features(board: Board) -> tuple[int, int, int, int]:
     row_transitions = column_transitions = holes = wells = 0
     previous = seen = 0
     well_runs: list[int] = []
-    for row in board.rows:
-        mask = sum(cell << x for x, cell in enumerate(row))
+    for mask in row_masks(board):
         with_walls = (mask << 1) | 1 | (1 << (WIDTH + 1))
         row_transitions += ((with_walls ^ (with_walls >> 1)) & ((FULL << 1) | 1)).bit_count()
         column_transitions += (mask ^ previous).bit_count()
@@ -78,3 +83,71 @@ def evaluate_placement(before: Board, after: Board, cells: tuple[tuple[int, int]
             - weights.row_transitions * row_transitions
             - weights.column_transitions * column_transitions
             - weights.holes * holes - weights.wells * wells)
+
+
+# Tuned with tools/tune.py (cross-entropy method, stress model, NES piece source).
+STACKER = dict(well=0.057, tetris=37.626, burn=32.379, clear_bonus=0.29, danger_start=8.123,
+               danger_span=7.799, wells=0.661, col_trans=14.443, row_trans=2.406, hole=5.804,
+               land=6.17, eroded=1.671, hole_depth=1.787, hole_rows=0.395, bump=0.057,
+               idep=1.507, ready=2.914, top=0.65)
+
+
+def surface_features(board: Board) -> tuple[int, int, int, int, float, int]:
+    """Literature features (BCTS / StackRabbit style) with column 9 reserved as the well.
+
+    Returns hole depth (filled cells above holes), rows containing holes, bumpiness of
+    columns 0-8, I-dependencies (columns 0-8 only a vertical I can fill), readiness of
+    the four rows a vertical I in column 9 would clear, and the stack height.
+    """
+    rows = board.rows
+    heights = []
+    hole_depth = 0
+    hole_row_mask = 0
+    for column in zip(*rows):
+        top = column.index(1) if 1 in column else HEIGHT
+        heights.append(HEIGHT - top)
+        if top < HEIGHT and 0 in column[top:]:
+            first_hole = column.index(0, top)
+            hole_depth += first_hole - top  # every cell between the top and the first hole is filled
+            for y in range(first_hole, HEIGHT):
+                if not column[y]:
+                    hole_row_mask |= 1 << y
+    bump = sum(abs(a - b) for a, b in zip(heights[:8], heights[1:9]))
+    idep = 0
+    for x in range(WIDTH - 1):
+        left = heights[x - 1] if x else HEIGHT
+        right = heights[x + 1] if x < WIDTH - 2 else HEIGHT
+        idep += (min(left, right) - heights[x]) >= 3
+    floor = HEIGHT - heights[WIDTH - 1]
+    ready = 0.0
+    if floor >= 4:
+        ready = sum(sum(row[:WIDTH - 1]) for row in rows[floor - 4:floor]) / (WIDTH - 1)
+    return hole_depth, hole_row_mask.bit_count(), bump, idep, ready, max(heights[:WIDTH - 1])
+
+
+def evaluate_stacker(before: Board, after: Board, cells, y: int, lines: int,
+                     p: dict | None = None) -> float:
+    """Dellacherie features plus a right-hand well: stay flat, burn only when high."""
+    p = p or STACKER
+    landing_height = HEIGHT - 1 - (y + max(dy for _, dy in cells) / 2)
+    eroded = 0
+    if lines:
+        piece_rows = Counter(y + dy for _, dy in cells)
+        eroded = lines * sum(count for row, count in piece_rows.items()
+                             if row >= 0 and sum(before.rows[row]) + count == WIDTH)
+    row_t, col_t, holes, wells = board_features(after)
+    h9 = next((HEIGHT - r for r in range(HEIGHT) if after.rows[r][WIDTH - 1]), 0)
+    top = next((HEIGHT - r for r in range(HEIGHT) if any(after.rows[r][:WIDTH - 1])), 0)
+    danger = min(1.0, max(0.0, (top - p["danger_start"]) / p["danger_span"]))
+    score = (p["eroded"] * eroded - p["land"] * landing_height - p["row_trans"] * row_t
+             - p["col_trans"] * col_t - p["hole"] * holes - p["wells"] * wells)
+    score -= p["well"] * h9 * (1.0 - danger)
+    hole_depth, hole_rows, bump, idep, ready, stack = surface_features(after)
+    score += (p["ready"] * ready * (1.0 - danger) - p["hole_depth"] * hole_depth
+              - p["hole_rows"] * hole_rows - p["bump"] * bump - p["idep"] * idep - p["top"] * stack)
+    if lines == 4:
+        score += p["tetris"]
+    elif lines:
+        score -= p["burn"] * lines * (1.0 - danger) ** 2
+        score += p["clear_bonus"] * lines * danger
+    return score
