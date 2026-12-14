@@ -6,7 +6,7 @@ never touches emulator memory. Numbers in this file are simulator results, not l
 
 ## Goal
 
-Reach a 999,999-point maxout from a level 18 start, survive past level 29 (1 row per frame),
+Reach a 999,999-point maxout from a level 19 start, survive past level 29 (1 row per frame),
 and keep the Tetris rate as high as possible. Tetris rate is `4 x Tetrises / total lines`.
 The maxout comes first: a lower Tetris rate is acceptable if it is what keeps the stack alive.
 
@@ -27,8 +27,6 @@ For each piece the planner (`autopilot/planner.py`, `plan`) does a shallow searc
 4. **One-piece lookahead.** Keep the best 6 candidates. For each, add 0.9 x the best evaluator
    score of the known next piece on the resulting board. The best total wins.
 
-A third-piece expectation search (`DEEP_WEIGHT` in `planner.py`) averages over the unseen piece.
-It is implemented but off: about 15x slower with no measurable gain.
 
 ## The evaluator (`evaluate_stacker`, `autopilot/dellacherie.py`)
 
@@ -75,12 +73,14 @@ that suits a noisy objective such as "did the game survive":
    process pool in one flat batch.
 4. **Rank** by fitness (below) and refit the Gaussian to the best half of the survivors.
 5. Repeat for the requested rounds, keeping the best candidate seen.
-6. **Hold-out check.** Play the defaults and the winner on 64 seeds never used for training. The
+6. **Hold-out check.** Play the defaults and the winner on 96 seeds never used for training. The
    tool reports whether the tuned weights beat the defaults; adopt them only if they do.
 
-Fitness per candidate: `maxout rate + 0.5 x Tetris rate + 0.1 x score progress`. Maxout means
-at least 230 lines and 999,999 points in the same game. The Tetris-rate term is needed:
-scoring survival alone makes the optimizer burn every line (100% survival, about 1% Tetris rate).
+Fitness per candidate: `score progress + 0.5 x maxout rate + 0.05 x Tetris rate`, averaged over games
+(progress is the score as a fraction of 999,999; it is the main signal because full maxouts are rare
+under realistic disturbances). Scoring survival alone makes the optimizer burn every line (100%
+survival, about 1% Tetris rate), which is why progress and rate are part of the fitness. Each weight
+has a `STACKER` (`n.`) and a `STACKER_L29` (`l.`) copy, 36 numbers in total.
 
 `tools/train.py` is the older trainer for the separate `level29` strategy and its
 `level29.weights.json` profile; it does not tune `stacker`.
@@ -88,13 +88,16 @@ scoring survival alone makes the optimizer burn every line (100% survival, about
 ## The training simulator (`tools/benchmark.py`)
 
 - **Rules.** `autopilot/nes_rules.py`: the NES gravity table (1 frame per row from level 29),
-  level progression for a level 18 start, line scoring, rotations and spawn rules.
-- **Pieces.** The NES reroll rule: roll 0-7, and reroll once (0-6) on a 7 or a repeat of the last
-  piece. This makes a repeat about 1/28 likely and each other piece 9/56. It approximates the
-  real LFSR; it is not the exact generator. `--source uniform` gives uniform pieces.
-- **Stress.** The planner is not given a perfect world: each piece may be observed 0, 1, 3 or 5
-  rows late (65/20/10/5%), and 6% of pieces suffer a missed tap, after which it must replan from
-  the new pose.
+  level progression for a level 19 start, line scoring, rotations and spawn rules.
+- **Pieces.** The real NES generator (`--source nes`, the default): a 16-bit LFSR stepped every frame,
+  first roll `((state >> 8) + spawnCount) & 7`, and on a 7 or a repeat a second roll
+  `((state >> 8) & 7) + spawnID` modulo 7, with 30-110 random frames between pieces. It is not a
+  uniform draw and has no fixed order. `--source reroll` and `--source uniform` exist for comparison.
+- **Stress.** The planner is not given a perfect world: each piece is observed 0, 1, 2, 3, 5 or 8 frames
+  late (25/25/20/15/10/5%, which is more rows at faster gravity), 6% of pieces suffer a missed tap,
+  after which it must replan from the new pose, and with `--glitch p` a piece lands at a random legal
+  spot with probability `p` (live replays showed 2-4% while benchmarks were running on the same PC,
+  about 1% on a quiet machine).
 - **Tap budget.** Routes longer than the frames available are truncated at the 30 Hz tap budget, then
   the piece drops from where it ends up.
 - **Not modelled.** NES DAS and frame ordering, rotation timing quirks, vision errors, emulator
@@ -102,12 +105,15 @@ scoring survival alone makes the optimizer burn every line (100% survival, about
 
 ## Limits and results
 
-Reproduce with `python tools/benchmark.py --seeds 64 --pieces 3000 --strategy stacker
---start-level 18 --goal-lines 230 --goal-score 999999 --stress`. Current held-out results: 77% maxouts and a 57.1% Tetris rate on seeds 0-63; 67% and 55.7% on
-the tuner's own 64-game hold-out. Details and the seed sets are in [performance notes](performance.md).
-Weights tuned on one seed set score noticeably higher on it than on new seeds, so quote only
-held-out numbers. A 70% Tetris rate with consistent maxouts has not been reached, and nothing here
-has been validated in FCEUX.
+Reproduce with `python tools/benchmark.py --seeds 96 --pieces 4000 --strategy stacker
+--start-level 19 --goal-score 999999 --stress --glitch 0.01`. Held-out simulator results: 66% maxouts
+(86% with no misplaced pieces) and a 27% Tetris rate. Live in FCEUX: four games from level 19 gave 760,580,
+628,880 and 849,840 points (each topping out at level 29-30) and then a **999,999 maxout** at 379 lines;
+the details, including why the three earlier games ended, are in [performance notes](performance.md).
+A 70% Tetris rate with consistent maxouts has not been reached, and four games do not prove reliability.
+
+Two weight sets are tuned together: `STACKER` below level 29 and `STACKER_L29` from level 29, where gravity
+is one row per frame and a deep well that only an I can fill is fatal.
 
 ## Papers and projects this builds on
 

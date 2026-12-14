@@ -45,6 +45,18 @@ class VisualState:
     game_over: bool = False
 
 
+def stable_level(previous: int | None, level: int, previous_lines: int | None, lines: int | None) -> int:
+    """Levels only rise during a game, so a lower reading is an OCR slip, not a new level.
+
+    The live game read level 30 as 0, which made the planner assume slow gravity at the fastest
+    speed. A restart is recognised by the line counter dropping back to the start.
+    """
+    restarted = lines is not None and previous_lines is not None and lines <= 5 < previous_lines
+    if previous is not None and not restarted and level < previous:
+        return previous
+    return level
+
+
 class Vision:
     def __init__(self, board_roi: ROI, next_roi: ROI | None = None,
                  hud_rois: dict[str, ROI] | None = None,
@@ -129,6 +141,7 @@ class Vision:
         if score is not None:
             self.last_hud["score"] = score
         if level is not None:
+            level = stable_level(self.last_hud.get("level"), level, self.last_hud.get("lines"), lines)
             self.last_hud["level"] = level
         if lines is not None:
             self.last_hud["lines"] = lines

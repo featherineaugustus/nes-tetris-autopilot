@@ -85,11 +85,22 @@ def evaluate_placement(before: Board, after: Board, cells: tuple[tuple[int, int]
             - weights.holes * holes - weights.wells * wells)
 
 
-# Tuned with tools/tune.py (cross-entropy method, stress model, NES piece source).
-STACKER = dict(well=0.057, tetris=37.626, burn=32.379, clear_bonus=0.29, danger_start=8.123,
-               danger_span=7.799, wells=0.661, col_trans=14.443, row_trans=2.406, hole=5.804,
-               land=6.17, eroded=1.671, hole_depth=1.787, hole_rows=0.395, bump=0.057,
-               idep=1.507, ready=2.914, top=0.65)
+# Tuned with tools/tune.py (cross-entropy method, NES piece source, stress model with 2-3 frames of
+# observation delay, 1% misplaced pieces). Held-out: 66% maxouts (86% with no misplaced pieces),
+# tetris rate about 27%.
+STACKER = dict(well=0.365, tetris=35.542, burn=28.97, clear_bonus=0.003, danger_start=7.959,
+              danger_span=5.517, wells=0.893, col_trans=11.893, row_trans=3.195, hole=5.534, land=6.595,
+              eroded=1.66, hole_depth=2.956, hole_rows=0.941, bump=0.089, idep=2.557, ready=5.532,
+              top=0.272)
+
+
+# Level 29 and above falls one row per frame, so there is no time to recover from a mistake.
+# That level plays from its own weights, tuned together with STACKER.
+STACKER_L29 = dict(well=0.112, tetris=33.547, burn=6.139, clear_bonus=1.822, danger_start=2.83,
+                  danger_span=2.086, wells=2.855, col_trans=10.035, row_trans=3.599, hole=9.216, land=4.412,
+                  eroded=1.465, hole_depth=1.685, hole_rows=0.891, bump=0.451, idep=2.448, ready=3.098,
+                  top=2.507)
+LEVEL29 = 29
 
 
 def surface_features(board: Board) -> tuple[int, int, int, int, float, int]:
@@ -126,9 +137,12 @@ def surface_features(board: Board) -> tuple[int, int, int, int, float, int]:
 
 
 def evaluate_stacker(before: Board, after: Board, cells, y: int, lines: int,
-                     p: dict | None = None) -> float:
-    """Dellacherie features plus a right-hand well: stay flat, burn only when high."""
-    p = p or STACKER
+                     p: dict | None = None, level: int | None = None) -> float:
+    """Dellacherie features plus a right-hand well: stay flat, burn only when high.
+
+    From level 29 (one row per frame) the survival-leaning STACKER_L29 weights apply.
+    """
+    p = p or (STACKER_L29 if level is not None and level >= LEVEL29 else STACKER)
     landing_height = HEIGHT - 1 - (y + max(dy for _, dy in cells) / 2)
     eroded = 0
     if lines:

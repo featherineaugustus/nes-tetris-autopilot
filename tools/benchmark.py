@@ -1,4 +1,4 @@
-"""Seeded synthetic planner benchmark; the default piece source mimics the NES reroll rule."""
+"""Seeded synthetic planner benchmark; the default piece source is the NES Tetris generator."""
 from __future__ import annotations
 
 import argparse
@@ -10,14 +10,54 @@ from typing import NamedTuple
 from autopilot.nes_rules import (HYPERTAP_FRAMES, Board, correction_pose, gravity_frames, level_for,
                                  line_score, rotations, spawn)
 from autopilot.planner import plan
-from autopilot.simulator import landing_y
+from autopilot.simulator import landing_y, legal_landings
 from autopilot.weights import BASELINE, BoardWeights
 
 
+SPAWN_TABLE = "TJZOSLI"
+# Orientation ids stored in spawnID (tDown, jDown, zHoriz, oFixed, sHoriz, lDown, iHoriz).
+SPAWN_ID = {"T": 0x02, "J": 0x07, "Z": 0x08, "O": 0x0A, "S": 0x0B, "L": 0x0E, "I": 0x12}
+
+
+def _lfsr_step(state: int) -> int:
+    """One generateNextPseudorandomNumber: the new top bit is bit 1 of each byte, xor-ed."""
+    return (state >> 1) | ((((state >> 9) ^ (state >> 1)) & 1) << 15)
+
+
+def nes_sequence(rng: random.Random, count: int) -> list[str]:
+    """The US NES Tetris generator (pickRandomTetrimino in the disassembly).
+
+    A 16-bit register steps every frame. A spawn rolls (high byte + spawnCount) & 7 and, on a
+    7 or a repeat of the last piece, rolls again as ((high byte & 7) + spawnID) mod 7, which
+    favours one piece twice over the rest. Frames between spawns vary with play, so they are drawn
+    at random.
+    """
+    state = rng.getrandbits(16)
+    spawn_count = rng.randrange(256)
+    spawn_id = 0
+    pieces = []
+    for _ in range(count):
+        for _ in range(rng.randrange(30, 110)):
+            state = _lfsr_step(state)
+        spawn_count = (spawn_count + 1) & 0xFF
+        index = ((state >> 8) + spawn_count) & 7
+        if index == 7 or SPAWN_ID[SPAWN_TABLE[index]] == spawn_id:
+            state = _lfsr_step(state)
+            index = ((state >> 8) & 7) + spawn_id
+            while index >= 7:
+                index -= 7
+        piece = SPAWN_TABLE[index]
+        spawn_id = SPAWN_ID[piece]
+        pieces.append(piece)
+    return pieces
+
+
 def piece_sequence(rng: random.Random, count: int, source: str = "nes") -> list[str]:
-    """NES Tetris rolls 0-7 and rerolls once (0-6) on a 7 or a repeat of the last piece."""
+    """Piece source: "nes" (the real generator), "reroll" (an older approximation) or "uniform"."""
     if source == "uniform":
         return [rng.choice("IOTSZJL") for _ in range(count)]
+    if source == "nes":
+        return nes_sequence(rng, count)
     order = "TJZOSLI"  # NES spawn-table order
     pieces: list[int] = []
     previous = -1
@@ -40,7 +80,8 @@ class GameResult(NamedTuple):
 
 def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = None,
          goal_lines: int | None = None, *, weights: BoardWeights = BASELINE,
-         stress: bool = False, goal_score: int = 0, source: str = "nes") -> GameResult:
+         stress: bool = False, goal_score: int = 0, source: str = "nes",
+         glitch: float = 0.0) -> GameResult:
     rng = random.Random(seed)
     errors = random.Random(seed ^ 0xCAB)
     board = Board.empty()
@@ -51,10 +92,16 @@ def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = N
     played = 0
     for index, piece in enumerate(pieces[:-1]):
         # Draw once per piece so every candidate faces the same disturbances.
-        late_rows = errors.choices((0, 1, 3, 5), (65, 20, 10, 5))[0] if stress else 0
+        # Seeing a piece, planning and the emulator's once-per-frame input poll cost about
+        # 2-3 frames, whatever the level; the faster the gravity, the more rows that is.
+        late_frames = errors.choices((0, 1, 2, 3, 5, 8), (25, 25, 20, 15, 10, 5))[0] if stress else 0
         miss = errors.random() < 0.06 if stress else False
         missed_action = errors.random() if stress else 0.0
         upcoming = pieces[index + 1]
+        # Live replays show about 4% of pieces planned on a board that does not match the
+        # game; model that as one piece landing at a random legal spot.
+        glitch_roll = errors.random() if glitch else 1.0
+        glitch_pick = errors.random() if glitch else 0.0
         start = None
         level = None
         if start_level is not None:
@@ -64,6 +111,7 @@ def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = N
             start = (rotations(piece).index(shape), x, max(0, y))
             if not board.can_place(shape, start[1], start[2]):
                 break
+            late_rows = late_frames // gravity_frames(max(0, level_for(start_level, cleared)))
             if late_rows:
                 bottom = landing_y(board, shape, start[1], start[2])
                 assert bottom is not None
@@ -113,6 +161,10 @@ def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = N
                     bottom = landing_y(board, rotations(piece)[r], px, py + 1)
                     assert bottom is not None
                     y = bottom
+        if glitch_roll < glitch:
+            options = [(r, px, py) for r, px, py, _ in legal_landings(board, piece)]
+            if options:
+                rotation, x, y = options[int(glitch_pick * len(options))]
         lines, topout = board.lock(rotations(piece)[rotation], x, y)
         if topout:
             break
@@ -130,7 +182,8 @@ def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = N
 def _play_seed(job) -> GameResult:
     seed, strategy, args = job
     return play(seed, strategy, args.pieces, args.start_level, args.goal_lines,
-                stress=args.stress, goal_score=args.goal_score, source=args.source)
+                stress=args.stress, goal_score=args.goal_score, source=args.source,
+                glitch=args.glitch)
 
 
 def main() -> int:
@@ -141,7 +194,9 @@ def main() -> int:
     parser.add_argument("--start-level", type=int, choices=range(20))
     parser.add_argument("--goal-lines", type=int)
     parser.add_argument("--goal-score", type=int, choices=(0, 999999), default=0)
-    parser.add_argument("--source", choices=("nes", "uniform"), default="nes")
+    parser.add_argument("--source", choices=("nes", "reroll", "uniform"), default="nes")
+    parser.add_argument("--glitch", type=float, default=0.0,
+                        help="chance per piece of landing at a random legal spot (live replays: ~0.04)")
     parser.add_argument("--stress", action="store_true", help="inject simulated observation delays and missed taps")
     args = parser.parse_args()
     if args.stress and args.start_level is None:
