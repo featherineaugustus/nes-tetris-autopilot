@@ -11,7 +11,6 @@ from .weights import BASELINE, BoardWeights
 
 
 TIMING_FREE = 0.8
-DEEP_WEIGHT = 0.0  # expected third-piece reply; 0.5 was ~15x slower with no measurable gain
 
 
 @dataclass(frozen=True)
@@ -142,46 +141,22 @@ def board_utility(board: Board, lines: int, strategy: str = "tetris") -> float:
             - height_weight * top + 0.7 * well - (100 if top >= 18 else 0))
 
 
-def _evaluate(strategy: str, board, after, cells, y, lines, weights) -> float:
+def _evaluate(strategy: str, board, after, cells, y, lines, weights, level: int | None = None) -> float:
     if strategy == "stacker":
-        return evaluate_stacker(board, after, cells, y, lines)
+        return evaluate_stacker(board, after, cells, y, lines, level=level)
     if strategy == "level29":
         return evaluate_placement(board, after, cells, y, lines, weights)
     return board_utility(after, lines, strategy)
 
 
 def _best_future_utility(board: Board, piece: str, strategy: str,
-                         weights: BoardWeights = BASELINE) -> float | None:
+                         weights: BoardWeights = BASELINE, level: int | None = None) -> float | None:
     scores = []
     for _, x, y, cells in legal_landings(board, piece):
         future_board, future_lines, topout = resulting_board(board, cells, x, y)
         if not topout:
-            scores.append(_evaluate(strategy, board, future_board, cells, y, future_lines, weights))
+            scores.append(_evaluate(strategy, board, future_board, cells, y, future_lines, weights, level))
     return max(scores, default=None)
-
-
-def _top_futures(board: Board, piece: str, strategy: str, weights: BoardWeights,
-                 count: int) -> list[tuple[float, Board]]:
-    scored = []
-    for _, x, y, cells in legal_landings(board, piece):
-        after, lines, topout = resulting_board(board, cells, x, y)
-        if not topout:
-            scored.append((_evaluate(strategy, board, after, cells, y, lines, weights), after))
-    scored.sort(key=lambda item: item[0], reverse=True)
-    return scored[:count]
-
-
-def _deep_future_utility(board: Board, next_piece: str, strategy: str, weights: BoardWeights,
-                         width: int = 3) -> float | None:
-    """Best known-next placement, plus the average best reply over every unseen piece."""
-    best = None
-    for score, after in _top_futures(board, next_piece, strategy, weights, width):
-        replies = [top[0][0] for piece in "TJZOSLI"
-                   if (top := _top_futures(after, piece, strategy, weights, 1))]
-        total = score + DEEP_WEIGHT * (sum(replies) / len(replies) if replies else -1000.0)
-        if best is None or total > best:
-            best = total
-    return best
 
 
 def plan(board: Board, piece: str, next_piece: str | None = None,
@@ -213,7 +188,7 @@ def plan(board: Board, piece: str, next_piece: str | None = None,
         after, lines, topout = resulting_board(board, cells, x, y)
         if topout:
             continue
-        score = _evaluate(strategy, board, after, cells, y, lines, weights)
+        score = _evaluate(strategy, board, after, cells, y, lines, weights, level)
         score -= timing_penalty + ((weights.tuck if strategy in ("level29", "stacker") else 2.0)
                                    if "wait" in route else 0.0)
         candidate = Placement(rotation, x, y, score, route)
@@ -226,10 +201,7 @@ def plan(board: Board, piece: str, next_piece: str | None = None,
     for candidate, after in beam:
         score = candidate.utility
         if next_piece:
-            if strategy == "stacker" and DEEP_WEIGHT:
-                best_future = _deep_future_utility(after, next_piece, strategy, weights)
-            else:
-                best_future = _best_future_utility(after, next_piece, strategy, weights)
+            best_future = _best_future_utility(after, next_piece, strategy, weights, level)
             if best_future is None:
                 score -= 1000.0
             else:

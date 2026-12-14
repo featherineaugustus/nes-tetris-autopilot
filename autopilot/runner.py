@@ -173,10 +173,27 @@ def run(config: AppConfig, dry_run: bool = False, *, stop: Event | None = None,
             filename = datetime.now().strftime("play-%Y%m%d-%H%M%S-%f.jsonl")
             replay = (replays / filename).open("x", encoding="utf-8", buffering=1)
             record("start", strategy=config.strategy, weights=vars(weights))
+        periods: list[float] = []
+        capture_ms: list[float] = []
+        vision_ms: list[float] = []
+        previous_start: float | None = None
         while not controller.stop.is_set():
             capture_started = time.monotonic()
+            if previous_start is not None:
+                periods.append(capture_started - previous_start)
+            previous_start = capture_started
+            if len(periods) >= 240:
+                # Loop timing for replays: a period well above 1/60 s means the bot is missing frames.
+                ordered = sorted(periods)
+                record("timing", loops=len(periods), mean_ms=1000 * sum(periods) / len(periods),
+                       p95_ms=1000 * ordered[int(len(ordered) * .95)], max_ms=1000 * ordered[-1],
+                       over_50ms=sum(p > .05 for p in periods),
+                       capture_ms=sum(capture_ms) / max(1, len(capture_ms)),
+                       vision_ms=sum(vision_ms) / max(1, len(vision_ms)))
+                periods.clear(); capture_ms.clear(); vision_ms.clear()
             try:
                 shot = capture.capture()
+                capture_ms.append(1000 * (time.monotonic() - capture_started))
             except Exception as error:
                 if recording is not None:
                     recording.pause()
@@ -209,7 +226,9 @@ def run(config: AppConfig, dry_run: bool = False, *, stop: Event | None = None,
                 controller.stop.wait(.03)
                 continue
             was_playfield = True
+            vision_started = time.monotonic()
             state = vision.recognize(shot.image)
+            vision_ms.append(1000 * (time.monotonic() - vision_started))
             pose = infer_pose(state.active_cells)
             if state.game_over:
                 continuity.reset()

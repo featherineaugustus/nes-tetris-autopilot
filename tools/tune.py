@@ -25,10 +25,25 @@ MAXOUT = 999_999
 FIXED = ("danger_start", "danger_span")
 
 
-def game(job: tuple[dict, int, int]) -> tuple[int, int, bool, int]:
-    params, seed, start_level = job
-    dellacherie.STACKER.update(params)
-    result = play(seed, "stacker", 3000, start_level, GOAL_LINES, stress=True, goal_score=MAXOUT)
+def split(flat: dict[str, float]) -> tuple[dict[str, float], dict[str, float]]:
+    """Flat candidate keys are "n.<weight>" (levels below 29) and "l.<weight>" (level 29+)."""
+    normal = {k[2:]: v for k, v in flat.items() if k.startswith("n.")}
+    late = {k[2:]: v for k, v in flat.items() if k.startswith("l.")}
+    return normal, late
+
+
+def current_weights() -> dict[str, float]:
+    return {**{f"n.{k}": v for k, v in dellacherie.STACKER.items()},
+            **{f"l.{k}": v for k, v in dellacherie.STACKER_L29.items()}}
+
+
+def game(job: tuple[dict, int, int, float]) -> tuple[int, int, bool, int]:
+    params, seed, start_level, glitch = job
+    normal, late = split(params)
+    dellacherie.STACKER.update(normal)
+    dellacherie.STACKER_L29.update(late)
+    result = play(seed, "stacker", 3000, start_level, GOAL_LINES, stress=True, goal_score=MAXOUT,
+                  glitch=glitch)
     return result.lines, result.tetrises, result.lines >= GOAL_LINES and result.score >= MAXOUT, result.score
 
 
@@ -38,8 +53,10 @@ def summarize(games: list[tuple[int, int, bool, int]]) -> dict[str, float]:
     maxouts = sum(g[2] for g in games) / count
     rate = 4 * sum(g[1] for g in games) / max(1, lines)
     progress = sum(min(g[3], MAXOUT) for g in games) / count / MAXOUT
-    # Maxouts first; the rate term stops "burn every line" from winning.
-    return {"fitness": maxouts + 0.5 * rate + 0.1 * progress, "maxouts": maxouts, "rate": rate}
+    # Score progress is the main signal because maxouts are rare under realistic glitches; the
+    # maxout and Tetris-rate terms stop "survive by burning every line" from winning.
+    return {"fitness": progress + 0.5 * maxouts + 0.05 * rate, "maxouts": maxouts, "rate": rate,
+            "progress": progress}
 
 
 def run_batch(pool, jobs_by_candidate: list[list[tuple[dict, int, int]]]) -> list[list]:
@@ -56,9 +73,9 @@ def sample(mean: dict[str, float], spread: dict[str, float], rng: random.Random)
     candidate = {}
     for key, centre in mean.items():
         value = rng.gauss(centre, spread[key])
-        if key == "danger_start":
+        if key.endswith("danger_start"):
             value = min(14.0, max(2.0, value))
-        elif key == "danger_span":
+        elif key.endswith("danger_span"):
             value = max(1.0, value)
         else:
             value = max(0.0, value)
@@ -74,23 +91,25 @@ def main() -> int:
     parser.add_argument("--full-games", type=int, default=32, help="games the survivors play in total")
     parser.add_argument("--keep", type=float, default=0.3, help="fraction that survives screening")
     parser.add_argument("--holdout-games", type=int, default=64)
-    parser.add_argument("--start-level", type=int, choices=(18, 19), default=18)
-    parser.add_argument("--spread", type=float, default=0.2, help="initial std-dev as a fraction of each weight")
+    parser.add_argument("--start-level", type=int, choices=(18, 19), default=19)
+    parser.add_argument("--glitch", type=float, default=0.04,
+                        help="chance per piece of a misplaced landing; live replays show about 0.04")
+    parser.add_argument("--spread", type=float, default=0.3, help="initial std-dev as a fraction of each weight")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--output", type=Path, default=Path("dist/stacker.best.json"))
     args = parser.parse_args()
 
     rng = random.Random(args.seed)
-    incumbent = dict(dellacherie.STACKER)
+    incumbent = current_weights()
     mean = dict(incumbent)
-    spread = {k: max(0.3, abs(v) * args.spread) for k, v in mean.items()}
+    spread = {k: max(0.5, abs(v) * args.spread) for k, v in mean.items()}
     seeds = list(range(5000, 5000 + args.full_games))
     holdout = list(range(9000, 9000 + args.holdout_games))
     level = args.start_level
     started = time.perf_counter()
 
-    def jobs(params, seed_list):
-        return [(params, seed, level) for seed in seed_list]
+    def jobs(params, seed_list, glitch=args.glitch):
+        return [(params, seed, level, glitch) for seed in seed_list]
 
     with ProcessPoolExecutor() as pool:
         best_params, best = incumbent, summarize(run_batch(pool, [jobs(incumbent, seeds)])[0])
@@ -116,16 +135,20 @@ def main() -> int:
                 mean[key] = statistics.mean(values)
                 spread[key] = max(0.05 * abs(mean[key]) + 0.05, statistics.pstdev(values) * 1.1)
             print(f"round {number}: best {best['fitness']:.3f} maxouts {best['maxouts']:.0%} "
+                  f"score {best['progress']:.0%} "
                   f"rate {best['rate']:.1%} | round top {scored[0][1]['maxouts']:.0%} "
                   f"({time.perf_counter() - started:.0f}s)", flush=True)
 
         if best_params is incumbent:
             print("No candidate beat the current defaults on the training seeds.")
             return 0
-        both = run_batch(pool, [jobs(incumbent, holdout), jobs(best_params, holdout)])
-        old, new = summarize(both[0]), summarize(both[1])
-        print(f"holdout ({len(holdout)} unseen games)\n  defaults: maxouts {old['maxouts']:.0%} rate {old['rate']:.1%}"
-              f"\n  tuned:    maxouts {new['maxouts']:.0%} rate {new['rate']:.1%}")
+        both = run_batch(pool, [jobs(incumbent, holdout), jobs(best_params, holdout),
+                                jobs(incumbent, holdout, 0.0), jobs(best_params, holdout, 0.0)])
+        old, new, old_clean, new_clean = (summarize(games) for games in both)
+        print(f"holdout ({len(holdout)} unseen games, glitch {args.glitch})\n"
+              f"  defaults: maxouts {old['maxouts']:.0%} score {old['progress']:.0%} of max rate {old['rate']:.1%}\n"
+              f"  tuned:    maxouts {new['maxouts']:.0%} score {new['progress']:.0%} of max rate {new['rate']:.1%}\n"
+              f"without glitches: defaults maxouts {old_clean['maxouts']:.0%}, tuned {new_clean['maxouts']:.0%}")
         print("Tuned weights beat the defaults on held-out seeds." if new["fitness"] > old["fitness"]
               else "Tuned weights did NOT beat the defaults on held-out seeds; keep the defaults.")
         print(f"weights written to {args.output}")

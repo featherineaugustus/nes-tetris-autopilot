@@ -1,15 +1,42 @@
 # Performance and validation
 
+## Live results in FCEUX 2.2.3 (level 19 start, A-Type, one bot running)
+
+| Run | Weights | Lines | Score | Tetris rate | Ended |
+| --- | --- | --- | --- | --- | --- |
+| 1 | tuned on a 4% glitch model | 236 | 760,580 | 31% | topped out at level 29 |
+| 2 | tuned on a 1.5% glitch model | 254 | 628,880 | 11% | topped out at level 30 |
+| 3 | current (2-3 frame delay model) | 240 | 849,840 | 42% | topped out at level 30: the HUD read level 30 as 0, so the planner assumed slow gravity |
+| 4 | current, with the level fix | 379 | **999,999** | 28% | maxout reached |
+
+Four games are not a reliability estimate: one maxout in four, with the three failures all explained
+(see below) but only one of them fixed. Earlier runs with an older model reached 131k, 159k and 359k and died at level 19;
+they ran while benchmarks were using the CPU, and the board-misread rate fell from 2-4% to about 1% once
+the machine was quiet. **Do not run benchmarks, tuning or builds while the bot plays.** Starting a second
+bot while the first still runs makes both send keys and ruins the game.
+
+Live findings that shaped the model:
+
+- Keys land: 98-99% of sent inputs are confirmed on screen, also at level 29 (143 of 153), median 31-47 ms.
+- At 1 frame per row, a stack taller than about 9 rows leaves 1-3 frames, so a piece (especially an I
+  needed for a deep well) cannot reach its target. The tuned level-29 weights (`STACKER_L29`) burn earlier.
+- Level readings: levels only rise in a game, so `vision.stable_level` ignores a lower reading (the HUD read
+  level 30 as 0). Restarts are detected from the line counter.
+- Observation delay is 2-3 frames (capture ~17-21 ms, planning, once-per-frame emulator input poll), which is
+  1 row at level 19 but 2-3 rows at level 29. The simulator models the delay in frames.
+
 ## Simulated results (not live play)
 
-`python tools/benchmark.py --seeds 64 --pieces 3000 --strategy stacker --start-level 18 --goal-lines 230 --goal-score 999999 --stress` measures the default `stacker` strategy. It starts at level 18, plays past level 29 to a 999,999-point maxout, injects late observations and missed taps, and draws pieces with the NES reroll rule (roll 0-7, reroll once on a 7 or a repeat). The result line reports the **Tetris rate** (4 × Tetrises ÷ lines) next to lines, score and how many games reached the goal.
+`python tools/benchmark.py --seeds 96 --pieces 4000 --strategy stacker --start-level 19 --goal-score 999999 --stress --glitch 0.01` measures the default `stacker` strategy. It starts at level 19, plays past level 29 to a 999,999-point maxout, injects 0-8 frames of observation delay, 6% missed taps and (with `--glitch p`) a chance `p` per piece of landing at a random legal spot, and draws pieces with the real NES generator (`--source nes`: 16-bit LFSR stepped every frame, reroll on a 7 or a repeat; `--source reroll`/`uniform` are available for comparison). The result line reports the **Tetris rate** (4 × Tetrises ÷ lines).
 
-| Seeds (none used for tuning) | Previous weights | Current weights | Tetris rate (current) |
+Held-out seeds in `tools.tune` (96 games none of which were used for tuning, 1% glitch):
+
+| Weights | Maxouts | Maxouts with no glitch | Tetris rate |
 | --- | --- | --- | --- |
-| 0-63 | 42 / 64 maxouts (66%) | 49 / 64 maxouts (77%) | 57.1% |
-| 9000-9063 (held-out check in `tools.tune`) | 38 / 64 (59%) | 43 / 64 (67%) | 55.7% |
+| Previous | 56% | 79% | 13.4% |
+| Current | 66% | 86% | 27.4% |
 
-Treat these as simulator numbers: the real NES generator is an LFSR, FCEUX timing and vision errors are not modelled, and weights tuned on a seed set score higher on it than on new seeds (the tuner reported 91% on its 32 training seeds versus 67% on held-out ones), so only the unseen-seed columns count. Maxout reliability and a 70% Tetris rate are **not yet achieved**: roughly one game in four still tops out or dies, and the Tetris rate plateaued near 57%. Soft-drop points are not counted.
+Treat these as simulator numbers. Weights tuned on a seed set score higher on it than on new seeds (the tuner reported 75% on its training seeds against 66% held out), so only held-out numbers count. Maxout is **not guaranteed**: roughly one simulated game in three still tops out or dies, mostly from a misplaced piece or a drought of I pieces at level 29+. Soft-drop points are not counted.
 
 ### How the stacker is built and tuned
 
@@ -17,7 +44,7 @@ Full description of the features, search and training method: [model.md](model.m
 
 `stacker` (`autopilot/dellacherie.py`) combines Dellacherie features (landing height, eroded cells, row and column transitions, holes, wells) with the features used by BCTS and StackRabbit: hole depth, rows with holes, bumpiness outside the well, I-dependencies, and readiness of the four rows above the well. Weights are in `STACKER` and were fit with the cross-entropy method (`python -m tools.tune --rounds 10`, which races candidates and checks the winner on held-out seeds). When tuning, score each game as "reached maxout" and keep a Tetris-rate term: scoring survival alone drives the optimizer to burn every line (100% survival, about 1% Tetris rate). Always confirm a winner on seeds it was not tuned on.
 
-Taps are modelled at 30 Hz, the ceiling the NES allows because it reads input once per frame. Both the planner and the benchmark drop routes that cannot finish before the piece lands; the old planner allowed placements the piece could never reach, so earlier numbers were optimistic. A third-piece expectation search exists behind `DEEP_WEIGHT` in `planner.py`. It is off because it was about 15 times slower with no measurable gain.
+Taps are modelled at 30 Hz, the ceiling the NES allows because it reads input once per frame. Both the planner and the benchmark drop routes that cannot finish before the piece lands; the old planner allowed placements the piece could never reach, so earlier numbers were optimistic. A third-piece expectation search was tried and removed: it was about 15 times slower with no measurable gain.
 
 Speed: about 6 ms per piece on one core. A 10-round `tools.tune` run takes about 18 minutes on 24 cores (racing candidates made rounds about 3x faster than playing every candidate on every seed). Further speed-ups need a compiled evaluator.
 
