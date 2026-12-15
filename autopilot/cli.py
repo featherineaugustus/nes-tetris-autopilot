@@ -16,6 +16,8 @@ def main(argv: list[str] | None = None) -> int:
         if command == "run":
             p.add_argument("--dry-run", action="store_true")
             p.add_argument("--record", action="store_true", help="save an MP4 of each game under recordings/")
+            p.add_argument("--record-audio", action="store_true",
+                           help="add the emulator's sound to the recording (needs pyaudiowpatch and ffmpeg)")
     args = parser.parse_args(argv)
     if args.command == "calibrate":
         base = Path("config.example.yaml")
@@ -26,5 +28,6 @@ def main(argv: list[str] | None = None) -> int:
     config_path = Path(args.config)
     if not config_path.exists():
         raise SystemExit(f"Config not found: {config_path}. Run python -m autopilot calibrate first.")
-    run(AppConfig.load(config_path), args.dry_run, record_video=args.record)
+    run(AppConfig.load(config_path), args.dry_run, record_video=args.record or args.record_audio,
+        record_audio=args.record_audio)
     return 0
