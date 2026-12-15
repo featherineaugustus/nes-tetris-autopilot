@@ -76,12 +76,13 @@ class GameResult(NamedTuple):
     height: int
     tetrises: int
     score: int
+    maxed_before: int = -1  # level at which the score hit 999,999, or -1
 
 
 def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = None,
          goal_lines: int | None = None, *, weights: BoardWeights = BASELINE,
          stress: bool = False, goal_score: int = 0, source: str = "nes",
-         glitch: float = 0.0) -> GameResult:
+         glitch: float = 0.0, stop_level: int | None = None) -> GameResult:
     rng = random.Random(seed)
     errors = random.Random(seed ^ 0xCAB)
     board = Board.empty()
@@ -90,7 +91,10 @@ def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = N
     tetrises = 0
     score = 0
     played = 0
+    maxed_level = -1
     for index, piece in enumerate(pieces[:-1]):
+        if stop_level is not None and start_level is not None and level_for(start_level, cleared) >= stop_level:
+            break
         # Draw once per piece so every candidate faces the same disturbances.
         # Seeing a piece, planning and the emulator's once-per-frame input poll cost about
         # 2-3 frames, whatever the level; the faster the gravity, the more rows that is.
@@ -169,21 +173,24 @@ def play(seed: int, strategy: str, piece_limit: int, start_level: int | None = N
         if topout:
             break
         cleared += lines
-        scoring_level = level_for(start_level, cleared) if start_level is not None else 0
+        # The NES scores a clear at the level before the clear can raise it.
+        scoring_level = level_for(start_level, cleared - lines) if start_level is not None else 0
         score = min(999_999, score + line_score(lines, scoring_level))
         tetrises += lines == 4
         played += 1
+        if score >= 999_999 and maxed_level < 0:
+            maxed_level = scoring_level
         if goal_lines is not None and cleared >= goal_lines and score >= goal_score:
             break
     height = 20 - next((i for i, row in enumerate(board.rows) if any(row)), 20)
-    return GameResult(played, cleared, height, tetrises, score)
+    return GameResult(played, cleared, height, tetrises, score, maxed_level)
 
 
 def _play_seed(job) -> GameResult:
     seed, strategy, args = job
     return play(seed, strategy, args.pieces, args.start_level, args.goal_lines,
                 stress=args.stress, goal_score=args.goal_score, source=args.source,
-                glitch=args.glitch)
+                glitch=args.glitch, stop_level=args.stop_level)
 
 
 def main() -> int:
@@ -197,6 +204,7 @@ def main() -> int:
     parser.add_argument("--source", choices=("nes", "reroll", "uniform"), default="nes")
     parser.add_argument("--glitch", type=float, default=0.0,
                         help="chance per piece of landing at a random legal spot (live replays: ~0.04)")
+    parser.add_argument("--stop-level", type=int, help="stop each game when it reaches this level")
     parser.add_argument("--stress", action="store_true", help="inject simulated observation delays and missed taps")
     args = parser.parse_args()
     if args.stress and args.start_level is None:
@@ -214,7 +222,8 @@ def main() -> int:
               f"tetrises={sum(x[3] for x in outcomes)/count:.1f} "
               f"tetris_rate={4 * sum(x[3] for x in outcomes) / max(1, sum(x[1] for x in outcomes)):.1%} "
               f"height={sum(x[2] for x in outcomes)/count:.1f} "
-              f"score={sum(x.score for x in outcomes)/count:,.0f}{goal}", flush=True)
+              f"score={sum(x.score for x in outcomes)/count:,.0f} "
+              f"maxout_by_29={sum(0 <= x.maxed_before < 29 for x in outcomes)}/{count}{goal}", flush=True)
     print(f"elapsed={time.perf_counter()-started:.3f}s seeds={args.seeds} source={args.source}")
     return 0
 

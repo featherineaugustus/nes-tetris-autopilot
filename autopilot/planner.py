@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .nes_rules import HYPERTAP_FRAMES, Board, correction_pose, gravity_frames, rotate_pose, rotations
+from . import dellacherie
 from .dellacherie import evaluate_placement, evaluate_stacker
 from .simulator import landing_y, legal_landings, resulting_board
 from .weights import BASELINE, BoardWeights
@@ -189,8 +190,12 @@ def plan(board: Board, piece: str, next_piece: str | None = None,
         if topout:
             continue
         score = _evaluate(strategy, board, after, cells, y, lines, weights, level)
-        score -= timing_penalty + ((weights.tuck if strategy in ("level29", "stacker") else 2.0)
-                                   if "wait" in route else 0.0)
+        if strategy == "stacker":
+            tuck = (dellacherie.STACKER_L29 if level is not None and level >= dellacherie.LEVEL29
+                    else dellacherie.STACKER)["tuck"]
+        else:
+            tuck = weights.tuck if strategy == "level29" else 2.0
+        score -= timing_penalty + (tuck if "wait" in route else 0.0)
         candidate = Placement(rotation, x, y, score, route)
         candidates.append((candidate, after))
     if not candidates:

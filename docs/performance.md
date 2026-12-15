@@ -15,6 +15,37 @@ they ran while benchmarks were using the CPU, and the board-misread rate fell fr
 the machine was quiet. **Do not run benchmarks, tuning or builds while the bot plays.** Starting a second
 bot while the first still runs makes both send keys and ruins the game.
 
+### Later live games: maxout-before-29 weights and the next-piece fix
+
+| Loop | Games | Maxouts | Other results (lines / score) |
+| --- | --- | --- | --- |
+| A: tuned weights, next piece unread for I, T and O | 7 | 1 (300 lines) | 58 / 276,400; 134 / 435,200; 17 / 59,200; 115 / 479,600; 123 / 452,800; 4 / 24,000 |
+| B: same weights, next-piece reader fixed | 7 | 1 (282 lines) | 192 / 863,600; 83 / 420,400; 23 / 122,800; 237 / 980,000 (died at level 29); 101 / 324,800; 160 / 683,040 |
+
+Replays showed the bot planned with **no next piece in 43% of its moves** in loop A: at level 19 the game draws
+the I, T and O previews as white squares with only a thin red border, the reader only counted colored pixels,
+and a flat I is wider than the calibrated preview box. The reader now falls back to a brightness mask and reads
+10% wider on each side (`NEXT_SIDE_PAD`); the next piece was unknown for 0-1% of moves in loop B. The simulator
+always assumes the next piece is known, so this was a live-only loss. Both maxouts came after level 29 (level 29
+starts at 230 lines), not before it, and 14 games remain a small sample. A few games still end early (17-101 lines).
+
+### Level 18 start: a maxout before level 29
+
+| Game | Lines | Score | Notes |
+| --- | --- | --- | --- |
+| 1 | 116 | 480,700 | topped out |
+| 2 | 234 | 999,999 | capped at 999,080 on 233 lines, in level 29: just after the goal |
+| 3 | 228 | **999,999** | capped by a clear made at level 28 (224 lines, 972,540 before it); 62% Tetris rate |
+
+Level 18 falls a row every 3 frames for the first 130 lines, which forgives late key presses; the simulator
+gives the same maxout-before-29 rate as level 19 (about 14% with 1% misplaced pieces, about 44% with none) but
+games last longer (197 lines against 157 with misplaced pieces). Level 29 starts at 230 lines from level 18 or 19,
+so "before level 29" means the capping clear is made with 229 lines or fewer. Across 26 live games over all
+versions of the model, 6 reached 999,999 and one did so before level 29. Tetris is not a solved game: the
+pieces come from the NES's pseudo-random generator, so even good play can go long stretches without an I, and the
+best published bot (meatfighter's, which reads memory) reports about 47% maxouts before level 29. This bot's
+simulator ceiling with perfect execution is about the same, so a guaranteed maxout is not realistic.
+
 Live findings that shaped the model:
 
 - Keys land: 98-99% of sent inputs are confirmed on screen, also at level 29 (143 of 153), median 31-47 ms.

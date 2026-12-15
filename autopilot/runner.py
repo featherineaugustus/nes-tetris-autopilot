@@ -7,6 +7,8 @@ from dataclasses import replace
 from datetime import datetime
 from threading import Event
 
+import cv2
+
 from .nes_rules import HYPERTAP_FRAMES, Board, correction_pose, gravity_frames
 from .capture import FceuxCapture
 from .config import AppConfig
@@ -173,6 +175,8 @@ def run(config: AppConfig, dry_run: bool = False, *, stop: Event | None = None,
             filename = datetime.now().strftime("play-%Y%m%d-%H%M%S-%f.jsonl")
             replay = (replays / filename).open("x", encoding="utf-8", buffering=1)
             record("start", strategy=config.strategy, weights=vars(weights))
+        last_debug_shot = 0.0
+        debug_shots = 0
         periods: list[float] = []
         capture_ms: list[float] = []
         vision_ms: list[float] = []
@@ -296,6 +300,11 @@ def run(config: AppConfig, dry_run: bool = False, *, stop: Event | None = None,
             if not safety.accept(shot.timestamp, state.confidence, shot.image):
                 if not dry_run:
                     controller.release_all()
+                if pose is None and replay is not None and sum(map(sum, state.board.rows)) >= 40 \
+                        and time.monotonic() - last_debug_shot >= 1.0 and debug_shots < 12:
+                    # Keep a few frames where the piece is lost so vision failures can be diagnosed offline.
+                    cv2.imwrite(str(config.directory / "replays" / f"lost-{datetime.now():%H%M%S-%f}.png"), shot.image)
+                    last_debug_shot = time.monotonic(); debug_shots += 1
                 if time.monotonic() - last_wait_notice >= 1.0:
                     occupied = sum(map(sum, state.board.rows))
                     print(f"Waiting: confidence={state.confidence:.2f}, need>={threshold:.2f}; "

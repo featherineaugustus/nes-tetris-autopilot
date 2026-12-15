@@ -20,7 +20,8 @@ from pathlib import Path
 from autopilot import dellacherie
 from tools.benchmark import play
 
-GOAL_LINES = 230
+PHASE = "early"
+STOP_LEVEL = 29  # the goal is a maxout before level 29, so games end there
 MAXOUT = 999_999
 FIXED = ("danger_start", "danger_span")
 
@@ -37,14 +38,20 @@ def current_weights() -> dict[str, float]:
             **{f"l.{k}": v for k, v in dellacherie.STACKER_L29.items()}}
 
 
-def game(job: tuple[dict, int, int, float]) -> tuple[int, int, bool, int]:
-    params, seed, start_level, glitch = job
+def game(job: tuple[dict, int, int, float, str]) -> tuple[int, int, bool, int]:
+    params, seed, start_level, glitch, phase = job
+    global PHASE
+    PHASE = phase
     normal, late = split(params)
     dellacherie.STACKER.update(normal)
     dellacherie.STACKER_L29.update(late)
-    result = play(seed, "stacker", 3000, start_level, GOAL_LINES, stress=True, goal_score=MAXOUT,
-                  glitch=glitch)
-    return result.lines, result.tetrises, result.lines >= GOAL_LINES and result.score >= MAXOUT, result.score
+    # Early phase: tune the weights for levels below 29 to maxout before level 29.
+    # Late phase: keep those weights and tune the level-29+ weights to survive and finish the score.
+    early = PHASE == "early"
+    result = play(seed, "stacker", 3000, start_level, 0, stress=True, goal_score=MAXOUT,
+                  glitch=glitch, stop_level=STOP_LEVEL if early else None)
+    maxed = 0 <= result.maxed_before < STOP_LEVEL if early else result.score >= MAXOUT
+    return result.lines, result.tetrises, maxed, result.score
 
 
 def summarize(games: list[tuple[int, int, bool, int]]) -> dict[str, float]:
@@ -55,7 +62,7 @@ def summarize(games: list[tuple[int, int, bool, int]]) -> dict[str, float]:
     progress = sum(min(g[3], MAXOUT) for g in games) / count / MAXOUT
     # Score progress is the main signal because maxouts are rare under realistic glitches; the
     # maxout and Tetris-rate terms stop "survive by burning every line" from winning.
-    return {"fitness": progress + 0.5 * maxouts + 0.05 * rate, "maxouts": maxouts, "rate": rate,
+    return {"fitness": progress + 1.0 * maxouts + 0.05 * rate, "maxouts": maxouts, "rate": rate,
             "progress": progress}
 
 
@@ -69,9 +76,13 @@ def run_batch(pool, jobs_by_candidate: list[list[tuple[dict, int, int]]]) -> lis
     return out
 
 
-def sample(mean: dict[str, float], spread: dict[str, float], rng: random.Random) -> dict[str, float]:
+def sample(mean: dict[str, float], spread: dict[str, float], rng: random.Random,
+           frozen: str = "l.") -> dict[str, float]:
     candidate = {}
     for key, centre in mean.items():
+        if key.startswith(frozen):
+            candidate[key] = centre
+            continue
         value = rng.gauss(centre, spread[key])
         if key.endswith("danger_start"):
             value = min(14.0, max(2.0, value))
@@ -92,15 +103,22 @@ def main() -> int:
     parser.add_argument("--keep", type=float, default=0.3, help="fraction that survives screening")
     parser.add_argument("--holdout-games", type=int, default=64)
     parser.add_argument("--start-level", type=int, choices=(18, 19), default=19)
-    parser.add_argument("--glitch", type=float, default=0.04,
-                        help="chance per piece of a misplaced landing; live replays show about 0.04")
-    parser.add_argument("--spread", type=float, default=0.3, help="initial std-dev as a fraction of each weight")
+    parser.add_argument("--glitch", type=float, default=0.01,
+                        help="chance per piece of a misplaced landing (live replays show 1-4%%)")
+    parser.add_argument("--spread", type=float, default=0.4, help="initial std-dev as a fraction of each weight")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--phase", choices=("early", "late"), default="early",
+                        help="early: weights below level 29 (maxout before 29); late: level-29+ survival weights")
+    parser.add_argument("--base", type=Path, help="JSON from an early run; its n.* weights are used as the base")
     parser.add_argument("--output", type=Path, default=Path("dist/stacker.best.json"))
     args = parser.parse_args()
 
     rng = random.Random(args.seed)
     incumbent = current_weights()
+    if args.base:
+        incumbent.update({k: v for k, v in json.loads(args.base.read_text(encoding="utf-8")).items()
+                          if k.startswith("n.")})
+    frozen = "l." if args.phase == "early" else "n."
     mean = dict(incumbent)
     spread = {k: max(0.5, abs(v) * args.spread) for k, v in mean.items()}
     seeds = list(range(5000, 5000 + args.full_games))
@@ -109,13 +127,13 @@ def main() -> int:
     started = time.perf_counter()
 
     def jobs(params, seed_list, glitch=args.glitch):
-        return [(params, seed, level, glitch) for seed in seed_list]
+        return [(params, seed, level, glitch, args.phase) for seed in seed_list]
 
     with ProcessPoolExecutor() as pool:
         best_params, best = incumbent, summarize(run_batch(pool, [jobs(incumbent, seeds)])[0])
         print(f"incumbent: {best}", flush=True)
         for number in range(args.rounds):
-            population = [sample(mean, spread, rng) for _ in range(args.population)]
+            population = [sample(mean, spread, rng, frozen) for _ in range(args.population)]
             screened = run_batch(pool, [jobs(p, seeds[:args.screen_games]) for p in population])
             order = sorted(range(len(population)), key=lambda i: -summarize(screened[i])["fitness"])
             survivors = order[:max(2, int(len(order) * args.keep))]
