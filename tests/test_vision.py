@@ -101,3 +101,29 @@ def test_full_game_over_stripes_are_not_misread_as_a_piece():
     assert state.game_over
     assert state.active_cells == []
     assert state.confidence < 0.72
+
+
+def _preview_frame(cells: list[tuple[int, int]], *, white: bool, left: int = 40, top: int = 30,
+                   size: int = 25) -> np.ndarray:
+    frame = np.zeros((140, 260, 3), np.uint8)
+    for col, row in cells:
+        x, y = left + col * (size + 3), top + row * (size + 3)
+        frame[y:y + size, x:x + size] = (10, 40, 220)  # red border (BGR)
+        inner = (250, 250, 250) if white else (10, 40, 220)
+        frame[y + 4:y + size - 4, x + 4:x + size - 4] = inner
+    return frame
+
+
+def test_next_piece_reads_white_tile_previews_wider_than_the_calibrated_box():
+    # Some level palettes draw I, T and O as white squares with a thin colored border, and a
+    # horizontal I is wider than the box calibrated on the other pieces.
+    roi = ROI(50, 20, 100, 70)
+    vision = Vision(ROI(0, 0, 100, 200), roi)
+    i_piece = _preview_frame([(0, 0), (1, 0), (2, 0), (3, 0)], white=True, left=40, top=40)
+    t_piece = _preview_frame([(0, 0), (1, 0), (2, 0), (1, 1)], white=True, left=60, top=30)
+    o_piece = _preview_frame([(0, 0), (1, 0), (0, 1), (1, 1)], white=True, left=80, top=30)
+    z_piece = _preview_frame([(0, 0), (1, 0), (1, 1), (2, 1)], white=False, left=60, top=30)
+    assert vision._read_next(i_piece) == "I"
+    assert vision._read_next(t_piece) == "T"
+    assert vision._read_next(o_piece) == "O"
+    assert vision._read_next(z_piece) == "Z"

@@ -112,6 +112,14 @@ Reproduce with `python tools/benchmark.py --seeds 96 --pieces 4000 --strategy st
 the details, including why the three earlier games ended, are in [performance notes](performance.md).
 A 70% Tetris rate with consistent maxouts has not been reached, and four games do not prove reliability.
 
+Tuning is now in two phases (`python -m tools.tune --phase early|late`): **early** tunes the weights for levels
+below 29 to maximize maxouts *before level 29* (games stop at level 29; the score is the main signal, so the tuner
+rewards Tetrises only where they pay), and **late** keeps those and tunes the level-29+ weights for survival and
+finishing the score. Two weights were added: `prep` (keeps the stack low on levels 26-28) and `tuck` (the cost of a
+placement that needs a tuck). Early phase, held out on 96 games with 1% misplaced pieces: 17% maxouts before level
+29 against 0% for the old weights (55% against 2% with no misplaced pieces), Tetris rate 53% against 39%. Late phase:
+no improvement on held-out games (41% against 44% maxouts at any point), so `STACKER_L29` is unchanged.
+
 Two weight sets are tuned together: `STACKER` below level 29 and `STACKER_L29` from level 29, where gravity
 is one row per frame and a deep well that only an I can fill is fatal.
 

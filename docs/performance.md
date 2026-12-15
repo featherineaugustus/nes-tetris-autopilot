@@ -15,6 +15,20 @@ they ran while benchmarks were using the CPU, and the board-misread rate fell fr
 the machine was quiet. **Do not run benchmarks, tuning or builds while the bot plays.** Starting a second
 bot while the first still runs makes both send keys and ruins the game.
 
+### Later live games: maxout-before-29 weights and the next-piece fix
+
+| Loop | Games | Maxouts | Other results (lines / score) |
+| --- | --- | --- | --- |
+| A: tuned weights, next piece unread for I, T and O | 7 | 1 (300 lines) | 58 / 276,400; 134 / 435,200; 17 / 59,200; 115 / 479,600; 123 / 452,800; 4 / 24,000 |
+| B: same weights, next-piece reader fixed | 7 | 1 (282 lines) | 192 / 863,600; 83 / 420,400; 23 / 122,800; 237 / 980,000 (died at level 29); 101 / 324,800; 160 / 683,040 |
+
+Replays showed the bot planned with **no next piece in 43% of its moves** in loop A: at level 19 the game draws
+the I, T and O previews as white squares with only a thin red border, the reader only counted colored pixels,
+and a flat I is wider than the calibrated preview box. The reader now falls back to a brightness mask and reads
+10% wider on each side (`NEXT_SIDE_PAD`); the next piece was unknown for 0-1% of moves in loop B. The simulator
+always assumes the next piece is known, so this was a live-only loss. Both maxouts came after level 29 (level 29
+starts at 230 lines), not before it, and 14 games remain a small sample. A few games still end early (17-101 lines).
+
 Live findings that shaped the model:
 
 - Keys land: 98-99% of sent inputs are confirmed on screen, also at level 29 (143 of 153), median 31-47 ms.

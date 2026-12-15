@@ -57,6 +57,9 @@ def stable_level(previous: int | None, level: int, previous_lines: int | None, l
     return level
 
 
+NEXT_SIDE_PAD = 0.1  # fraction of the next-piece box added on each side when reading the preview
+
+
 class Vision:
     def __init__(self, board_roi: ROI, next_roi: ROI | None = None,
                  hud_rois: dict[str, ROI] | None = None,
@@ -211,13 +214,27 @@ class Vision:
                 or roi.left + roi.width > frame.shape[1]
                 or roi.top + roi.height > frame.shape[0]):
             return None
-        image = frame[roi.top:roi.top+roi.height, roi.left:roi.left+roi.width]
+        # A horizontal I preview is wider than the box the other pieces fit in, so read a little wider.
+        pad = round(roi.width * NEXT_SIDE_PAD)
+        left = max(0, roi.left - pad)
+        image = frame[roi.top:roi.top+roi.height, left:min(frame.shape[1], roi.left + roi.width + pad)]
         if image.size == 0:
             return None
         hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
         # Preview tiles are colored; excluding low-saturation HUD text prevents
-        # the word NEXT from expanding the silhouette bounding box.
-        mask = (hsv[:, :, 2] > 65) & (hsv[:, :, 1] > 35)
+        # the word NEXT from expanding the silhouette bounding box. Some level palettes draw
+        # the I, T and O previews as white squares with only a thin colored border, so a
+        # brightness mask is the fallback when the colored one does not give one piece.
+        colored = (hsv[:, :, 2] > 65) & (hsv[:, :, 1] > 35)
+        bright = hsv[:, :, 2] > 120
+        for mask in (colored, bright):
+            name = self._match_preview(mask)
+            if name is not None:
+                return name
+        return None
+
+    @staticmethod
+    def _match_preview(mask: np.ndarray) -> str | None:
         if not np.any(mask):
             return None
         ys, xs = np.where(mask)

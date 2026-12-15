@@ -85,13 +85,13 @@ def evaluate_placement(before: Board, after: Board, cells: tuple[tuple[int, int]
             - weights.holes * holes - weights.wells * wells)
 
 
-# Tuned with tools/tune.py (cross-entropy method, NES piece source, stress model with 2-3 frames of
-# observation delay, 1% misplaced pieces). Held-out: 66% maxouts (86% with no misplaced pieces),
-# tetris rate about 27%.
-STACKER = dict(well=0.365, tetris=35.542, burn=28.97, clear_bonus=0.003, danger_start=7.959,
-              danger_span=5.517, wells=0.893, col_trans=11.893, row_trans=3.195, hole=5.534, land=6.595,
-              eroded=1.66, hole_depth=2.956, hole_rows=0.941, bump=0.089, idep=2.557, ready=5.532,
-              top=0.272)
+# Levels below 29: tuned with tools/tune.py (cross-entropy method, real NES piece source, 2-3 frames of
+# observation delay, 1% misplaced pieces) to maxout before level 29. Held-out: 17% maxouts before level
+# 29 (55% with no misplaced pieces), tetris rate about 53%.
+STACKER = dict(well=0.721, tetris=23.596, burn=34.927, clear_bonus=0.254, danger_start=6.736,
+              danger_span=7.286, wells=0.304, col_trans=11.005, row_trans=2.49, hole=5.285,
+              land=6.892, eroded=0.712, hole_depth=3.457, hole_rows=0.113, bump=0.265, idep=2.388,
+              ready=2.11, top=0.01, prep=0.867, tuck=0.336)
 
 
 # Level 29 and above falls one row per frame, so there is no time to recover from a mistake.
@@ -99,8 +99,9 @@ STACKER = dict(well=0.365, tetris=35.542, burn=28.97, clear_bonus=0.003, danger_
 STACKER_L29 = dict(well=0.112, tetris=33.547, burn=6.139, clear_bonus=1.822, danger_start=2.83,
                   danger_span=2.086, wells=2.855, col_trans=10.035, row_trans=3.599, hole=9.216, land=4.412,
                   eroded=1.465, hole_depth=1.685, hole_rows=0.891, bump=0.451, idep=2.448, ready=3.098,
-                  top=2.507)
+                  top=2.507, prep=0.0, tuck=2.0)
 LEVEL29 = 29
+PREP_FROM = 26  # levels 26-28 keep the stack low so level 29 starts from a safe position
 
 
 def surface_features(board: Board) -> tuple[int, int, int, int, float, int]:
@@ -159,6 +160,8 @@ def evaluate_stacker(before: Board, after: Board, cells, y: int, lines: int,
     hole_depth, hole_rows, bump, idep, ready, stack = surface_features(after)
     score += (p["ready"] * ready * (1.0 - danger) - p["hole_depth"] * hole_depth
               - p["hole_rows"] * hole_rows - p["bump"] * bump - p["idep"] * idep - p["top"] * stack)
+    if level is not None and PREP_FROM <= level < LEVEL29:
+        score -= p["prep"] * max(0, stack - 4)
     if lines == 4:
         score += p["tetris"]
     elif lines:

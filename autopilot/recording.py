@@ -9,6 +9,23 @@ import cv2
 import numpy as np
 
 
+PICTURE_ASPECT = 256 / 224  # FCEUX shows the NES picture with 8 overscan lines cut top and bottom
+
+
+def crop_to_picture(frame: np.ndarray) -> np.ndarray:
+    """Crop FCEUX letterbox bars so the clip shows only the game, not the desktop or taskbar."""
+    height, width = frame.shape[:2]
+    picture_height = round(width / PICTURE_ASPECT)
+    if picture_height < height:
+        top = (height - picture_height) // 2
+        return frame[top:top + picture_height]
+    picture_width = round(height * PICTURE_ASPECT)
+    if picture_width < width:
+        left = (width - picture_width) // 2
+        return frame[:, left:left + picture_width]
+    return frame
+
+
 class GameRecording:
     """Encode the latest captured game frame without blocking the input loop."""
 
@@ -25,6 +42,7 @@ class GameRecording:
     def offer(self, frame: np.ndarray) -> None:
         if self._done.is_set():
             return
+        frame = crop_to_picture(frame)
         with self._lock:
             self._latest = time.monotonic(), frame
         if self._worker is None:
