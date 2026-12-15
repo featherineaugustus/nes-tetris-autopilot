@@ -8,6 +8,8 @@ from threading import Event, Lock, Thread
 import cv2
 import numpy as np
 
+from . import audio
+
 
 PICTURE_ASPECT = 256 / 224  # FCEUX shows the NES picture with 8 overscan lines cut top and bottom
 
@@ -29,9 +31,11 @@ def crop_to_picture(frame: np.ndarray) -> np.ndarray:
 class GameRecording:
     """Encode the latest captured game frame without blocking the input loop."""
 
-    def __init__(self, folder: Path, fps: int = 30):
+    def __init__(self, folder: Path, fps: int = 30, with_audio: bool = False):
         self.folder = folder
         self.fps = fps
+        self.with_audio = with_audio
+        self.audio_note: str | None = None
         self.path: Path | None = None
         self.error: str | None = None
         self._lock = Lock()
@@ -83,25 +87,43 @@ class GameRecording:
                 writer = cv2.VideoWriter(str(partial), cv2.VideoWriter_fourcc(*"MJPG"), self.fps, size)
                 if not writer.isOpened():
                     raise OSError("Windows could not open an MP4 or AVI video writer")
-            last_written = None
+            sound = audio.LoopbackRecorder() if self.with_audio else None
+            if sound is not None and not sound.start():
+                self.audio_note, sound = sound.error, None
+            # Keep the video on the wall clock (so the sound stays in sync): when the loop runs slow or the
+            # game is paused, repeat the last frame instead of letting the clip shorten.
+            began = time.monotonic()
+            written = 0
+            held = None
             while True:
-                started = time.monotonic()
+                now = time.monotonic()
                 with self._lock:
                     latest = self._latest
-                if latest is not None:
-                    stamp, frame = latest
-                    if frame.shape[:2] == (height, width):
-                        if stamp != last_written or (not self._done.is_set() and started - stamp < .25):
-                            writer.write(frame[:size[1], :size[0]])
-                            last_written = stamp
+                if latest is not None and latest[1].shape[:2] == (height, width):
+                    held = latest[1][:size[1], :size[0]]
+                if held is not None:
+                    due = int((now - began) * self.fps) + 1 - written
+                    for _ in range(max(0, min(due, 2 * self.fps))):
+                        writer.write(held)
+                        written += 1
                 if self._done.is_set():
                     break
-                self._done.wait(max(0.0, 1 / self.fps - (time.monotonic() - started)))
+                self._done.wait(max(0.0, 1 / self.fps - (time.monotonic() - now)))
+            last_written = written or None
             writer.release()
             writer = None
+            wav = partial.with_suffix(".wav")
+            has_sound = sound is not None and sound.stop(wav)
             if last_written is not None:
+                if has_sound and final.suffix == ".mp4":
+                    with_sound = partial.with_name(final.stem + ".sound.mp4")
+                    if audio.mux(partial, wav, with_sound):
+                        with_sound.replace(partial)
+                    else:
+                        self.audio_note = "could not add sound (ffmpeg missing?)"
                 partial.replace(final)
                 self.path = final
+            wav.unlink(missing_ok=True)
         except (OSError, cv2.error) as error:
             self.error = str(error)
         finally:

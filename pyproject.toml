@@ -11,6 +11,7 @@ dependencies = ["numpy>=1.26", "opencv-python>=4.9", "mss>=9.0", "pywin32>=306; 
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+record-audio = ["pyaudiowpatch>=0.2.12; platform_system == 'Windows'", "imageio-ffmpeg>=0.5"]
 build = ["pyinstaller>=6.10"]
 
 [tool.setuptools.packages.find]

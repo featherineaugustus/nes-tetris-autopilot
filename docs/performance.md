@@ -36,15 +36,37 @@ starts at 230 lines), not before it, and 14 games remain a small sample. A few g
 | 1 | 116 | 480,700 | topped out |
 | 2 | 234 | 999,999 | capped at 999,080 on 233 lines, in level 29: just after the goal |
 | 3 | 228 | **999,999** | capped by a clear made at level 28 (224 lines, 972,540 before it); 62% Tetris rate |
+| 4 (with sound) | 226 | **999,999** | capped by a clear made at level 28 (222 lines, 986,780 before it); 65% Tetris rate |
 
 Level 18 falls a row every 3 frames for the first 130 lines, which forgives late key presses; the simulator
 gives the same maxout-before-29 rate as level 19 (about 14% with 1% misplaced pieces, about 44% with none) but
 games last longer (197 lines against 157 with misplaced pieces). Level 29 starts at 230 lines from level 18 or 19,
-so "before level 29" means the capping clear is made with 229 lines or fewer. Across 26 live games over all
-versions of the model, 6 reached 999,999 and one did so before level 29. Tetris is not a solved game: the
+so "before level 29" means the capping clear is made with 229 lines or fewer. Across 27 live games over all
+versions of the model, 7 reached 999,999 and two did so before level 29. Tetris is not a solved game: the
 pieces come from the NES's pseudo-random generator, so even good play can go long stretches without an I, and the
 best published bot (meatfighter's, which reads memory) reports about 47% maxouts before level 29. This bot's
 simulator ceiling with perfect execution is about the same, so a guaranteed maxout is not realistic.
+
+
+### Simulator performance of the deployed model (192 seeded games for the first four rows, 96 for the last two)
+
+| Start | Misplaced pieces | Maxout before level 29 | Tetris rate | Maxout at any point |
+| --- | --- | --- | --- | --- |
+| 18 | 1% | 14% (26 of 192) | 54% | 54% (52 of 96) |
+| 18 | none | 45% (86 of 192) | 61% | 80% (77 of 96) |
+| 19 | 1% | 14% (27 of 192) | 55% | not run |
+| 19 | none | 44% (85 of 192) | 61% | not run |
+
+Reproduce with `python -m tools.benchmark --strategy stacker --start-level 18 --stress --glitch 0.01 --stop-level 29 --seeds 192`
+(add `--goal-lines 0 --goal-score 999999 --pieces 4000` for the any-point rows). The live bot matches the 1% column more
+closely than the no-misplacement column; it is within a few points of the best published bot (about 47% before level 29, with exact inputs).
+
+### Recording with sound
+
+FCEUX must have sound enabled (Config, Sound; `"sound" 1` in `fceux.cfg`); with it off the game is silent and nothing can
+be recorded. `python -m autopilot run --record-audio` captures the system output (WASAPI loopback, needs `pip install pyaudiowpatch`
+and an `ffmpeg`) and adds it to the clip; the clip is cropped to the game, and the video is held on the wall clock so the
+sound stays in step. Windows delivers no audio while the output is silent, so chunks are placed by arrival time. Keep the PC quiet while recording.
 
 Live findings that shaped the model:
 

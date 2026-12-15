@@ -99,7 +99,7 @@ def action_reached(action: str | tuple[str, ...], piece: str, before: tuple[int,
 
 
 def run(config: AppConfig, dry_run: bool = False, *, stop: Event | None = None,
-        publish: Callable[[PlayerStats], None] | None = None, record_video: bool = False) -> None:
+        publish: Callable[[PlayerStats], None] | None = None, record_video: bool = False, record_audio: bool = False) -> None:
     if config.board is None:
         raise RuntimeError("No board ROI configured. Run: python -m autopilot calibrate --config config.yaml")
     weights_path = config.directory / WEIGHTS_FILE
@@ -241,7 +241,7 @@ def run(config: AppConfig, dry_run: bool = False, *, stop: Event | None = None,
             armed = gameplay.accept(True, pose if state.confidence >= threshold else None,
                                     state.board, game_over=state.game_over)
             if record_video and armed and recording is None:
-                recording = GameRecording(config.directory / "recordings")
+                recording = GameRecording(config.directory / "recordings", with_audio=record_audio)
                 report(stats.status, recording="Recording gameplay")
             if recording is not None:
                 recording.offer(shot.image)
