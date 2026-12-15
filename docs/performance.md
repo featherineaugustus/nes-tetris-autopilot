@@ -29,6 +29,23 @@ and a flat I is wider than the calibrated preview box. The reader now falls back
 always assumes the next piece is known, so this was a live-only loss. Both maxouts came after level 29 (level 29
 starts at 230 lines), not before it, and 14 games remain a small sample. A few games still end early (17-101 lines).
 
+### Level 18 start: a maxout before level 29
+
+| Game | Lines | Score | Notes |
+| --- | --- | --- | --- |
+| 1 | 116 | 480,700 | topped out |
+| 2 | 234 | 999,999 | capped at 999,080 on 233 lines, in level 29: just after the goal |
+| 3 | 228 | **999,999** | capped by a clear made at level 28 (224 lines, 972,540 before it); 62% Tetris rate |
+
+Level 18 falls a row every 3 frames for the first 130 lines, which forgives late key presses; the simulator
+gives the same maxout-before-29 rate as level 19 (about 14% with 1% misplaced pieces, about 44% with none) but
+games last longer (197 lines against 157 with misplaced pieces). Level 29 starts at 230 lines from level 18 or 19,
+so "before level 29" means the capping clear is made with 229 lines or fewer. Across 26 live games over all
+versions of the model, 6 reached 999,999 and one did so before level 29. Tetris is not a solved game: the
+pieces come from the NES's pseudo-random generator, so even good play can go long stretches without an I, and the
+best published bot (meatfighter's, which reads memory) reports about 47% maxouts before level 29. This bot's
+simulator ceiling with perfect execution is about the same, so a guaranteed maxout is not realistic.
+
 Live findings that shaped the model:
 
 - Keys land: 98-99% of sent inputs are confirmed on screen, also at level 29 (143 of 153), median 31-47 ms.
